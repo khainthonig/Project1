@@ -4,10 +4,14 @@ import bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
-  const adminEmail = (
-    process.env.ADMIN_EMAIL || 'admin@gaptykhong.vn'
-  ).toLowerCase();
-  const adminPassword = process.env.ADMIN_PASSWORD || 'Thekhai02!';
+  const rawEmail = process.env.ADMIN_EMAIL?.trim();
+  const adminPassword = process.env.ADMIN_PASSWORD?.trim();
+  if (!rawEmail || !adminPassword) {
+    throw new Error(
+      'Vui lòng thiết lập ADMIN_EMAIL và ADMIN_PASSWORD trong server/.env trước khi chạy seed.'
+    );
+  }
+  const adminEmail = rawEmail.toLowerCase();
   const adminName = process.env.ADMIN_NAME || 'Admin Gặp tý không';
 
   const passwordHash = await bcrypt.hash(adminPassword, 10);
