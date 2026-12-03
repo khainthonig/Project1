@@ -1,14 +1,18 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   Heart,
   MapPin,
+  Maximize2,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { favoritesApi, placesApi, reviewsApi } from '../services/api';
 import { CATEGORY_LABELS } from '../types';
@@ -24,6 +28,13 @@ export function PlaceDetailPage() {
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [reviewError, setReviewError] = useState('');
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  useEffect(() => {
+    setActiveImageIndex(0);
+    setLightboxOpen(false);
+  }, [slug]);
 
   const { data: place, isLoading, isError } = useQuery({
     queryKey: ['place', slug],
@@ -103,9 +114,22 @@ export function PlaceDetailPage() {
     );
   }
 
-  const mainImage =
-    place.images[0] ||
-    'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=1000&q=80';
+  const images =
+    place.images && place.images.length > 0
+      ? place.images
+      : [
+          'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=1000&q=80',
+        ];
+  const safeIndex = activeImageIndex < images.length ? activeImageIndex : 0;
+  const mainImage = images[safeIndex];
+
+  const handlePrevImage = () => {
+    setActiveImageIndex((prev) => (prev - 1 + images.length) % images.length);
+  };
+
+  const handleNextImage = () => {
+    setActiveImageIndex((prev) => (prev + 1) % images.length);
+  };
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -117,15 +141,130 @@ export function PlaceDetailPage() {
         Quay lại Khám phá
       </Link>
 
-      {/* Hero Image & Header */}
+      {/* Hero Image Gallery & Header */}
       <div className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-xs dark:border-stone-800 dark:bg-stone-900">
-        <div className="aspect-[16/8] w-full overflow-hidden bg-stone-200 dark:bg-stone-800">
+        <div className="relative h-[300px] w-full overflow-hidden bg-stone-900 sm:h-[440px]">
+          {/* Subtle blurred backdrop so non-16:9 photos fill nicely without cropping the main image */}
           <img
             src={mainImage}
-            alt={place.name}
-            className="h-full w-full object-cover"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl"
           />
+          <img
+            src={mainImage}
+            alt={`${place.name} - ảnh ${safeIndex + 1}`}
+            onClick={() => setLightboxOpen(true)}
+            className="relative z-10 h-full w-full cursor-zoom-in object-contain"
+          />
+
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(true)}
+            title="Phóng to ảnh"
+            className="absolute top-3 right-3 z-20 inline-flex items-center gap-1 rounded-full bg-black/55 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-xs transition hover:bg-black/75"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Xem full</span>
+          </button>
+
+          {images.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={handlePrevImage}
+                aria-label="Ảnh trước"
+                className="absolute top-1/2 left-3 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition hover:bg-black/80"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleNextImage}
+                aria-label="Ảnh tiếp theo"
+                className="absolute top-1/2 right-3 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition hover:bg-black/80"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+              <span className="absolute right-3 bottom-3 z-20 rounded-full bg-black/60 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+                {safeIndex + 1} / {images.length}
+              </span>
+            </>
+          )}
         </div>
+
+        {images.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto border-b border-stone-200 bg-stone-50 px-4 py-3 dark:border-stone-800 dark:bg-stone-950/60">
+            {images.map((imgUrl, idx) => (
+              <button
+                key={`${imgUrl}-${idx}`}
+                type="button"
+                onClick={() => setActiveImageIndex(idx)}
+                className={`relative h-16 w-24 shrink-0 overflow-hidden rounded-xl border-2 transition ${
+                  idx === safeIndex
+                    ? 'border-amber-600 ring-2 ring-amber-500/30'
+                    : 'border-transparent opacity-70 hover:opacity-100'
+                }`}
+              >
+                <img
+                  src={imgUrl}
+                  alt={`${place.name} thumbnail ${idx + 1}`}
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        )}
+
+        {lightboxOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+            onClick={() => setLightboxOpen(false)}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label="Đóng xem ảnh"
+              className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            {images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePrevImage();
+                  }}
+                  aria-label="Ảnh trước"
+                  className="absolute left-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                >
+                  <ChevronLeft className="h-6 w-6" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleNextImage();
+                  }}
+                  aria-label="Ảnh tiếp theo"
+                  className="absolute right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                >
+                  <ChevronRight className="h-6 w-6" />
+                </button>
+              </>
+            )}
+
+            <img
+              src={mainImage}
+              alt={`${place.name} - ảnh ${safeIndex + 1}`}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
+            />
+          </div>
+        )}
 
         <div className="p-6 sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
