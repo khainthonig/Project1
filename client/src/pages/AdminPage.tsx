@@ -47,7 +47,11 @@ export function AdminPage() {
   const [priceMax, setPriceMax] = useState('80000');
   const [openTime, setOpenTime] = useState('07:30');
   const [closeTime, setCloseTime] = useState('22:30');
-  const [imageUrl, setImageUrl] = useState('');
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<
+    Array<{ id: string; file: File; previewUrl: string }>
+  >([]);
   const [sourceUrl, setSourceUrl] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
@@ -88,7 +92,12 @@ export function AdminPage() {
       setSlug('');
       setAddress('');
       setDescription('');
-      setImageUrl('');
+      setImageUrlInput('');
+      setImageUrls([]);
+      setPendingFiles((prev) => {
+        prev.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+        return [];
+      });
       setSourceUrl('');
       setLatitude('');
       setLongitude('');
@@ -156,22 +165,69 @@ export function AdminPage() {
     },
   });
 
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    setStatusMsg('');
-    try {
-      const res = await uploadApi.uploadImage(file);
-      setImageUrl(res.url);
-      setStatusMsg('Tải ảnh lên Cloudinary thành công!');
-    } catch (err) {
-      setStatusMsg(
-        err instanceof Error ? err.message : 'Lỗi tải ảnh lên Cloudinary.'
-      );
-    } finally {
-      setUploading(false);
+  const addFilesToPending = (files: File[], sourceLabel = 'chọn') => {
+    if (files.length === 0) return;
+
+    const nextItems = files.map((file, idx) => {
+      const ext = file.type.split('/')[1] || 'png';
+      const normalizedFile = file.name
+        ? file
+        : new File([file], `pasted-image-${Date.now()}-${idx}.${ext}`, {
+            type: file.type || 'image/png',
+          });
+      return {
+        id: `${normalizedFile.name}-${normalizedFile.size}-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 7)}`,
+        file: normalizedFile,
+        previewUrl: URL.createObjectURL(normalizedFile),
+      };
+    });
+
+    setPendingFiles((prev) => [...prev, ...nextItems]);
+    setStatusMsg(
+      `Đã ${sourceLabel} ${files.length} ảnh (sẽ tải lên Cloudinary khi bạn nhấn Tạo địa điểm).`
+    );
+  };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    addFilesToPending(files, 'chọn');
+    e.target.value = '';
+  };
+
+  const handlePasteImages = (e: React.ClipboardEvent<HTMLElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      addFilesToPending(imageFiles, 'dán (Ctrl+V)');
     }
+  };
+
+  const handleRemovePendingFile = (id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const handleAddImageUrl = () => {
+    const trimmed = imageUrlInput.trim();
+    if (!trimmed) return;
+    if (!imageUrls.includes(trimmed)) {
+      setImageUrls((prev) => [...prev, trimmed]);
+    }
+    setImageUrlInput('');
+  };
+
+  const handleRemoveImageUrl = (url: string) => {
+    setImageUrls((prev) => prev.filter((item) => item !== url));
   };
 
   const handleGeocodeAddress = async () => {
@@ -291,11 +347,38 @@ export function AdminPage() {
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setStatusMsg('');
     const latNum = latitude.trim() ? Number(latitude) : undefined;
     const lngNum = longitude.trim() ? Number(longitude) : undefined;
+
+    const finalImages = [...imageUrls];
+    if (imageUrlInput.trim() && !finalImages.includes(imageUrlInput.trim())) {
+      finalImages.push(imageUrlInput.trim());
+    }
+
+    if (pendingFiles.length > 0) {
+      setUploading(true);
+      setStatusMsg(`Đang tải ${pendingFiles.length} ảnh lên Cloudinary...`);
+      try {
+        const uploaded = await Promise.all(
+          pendingFiles.map((item) => uploadApi.uploadImage(item.file))
+        );
+        uploaded.forEach((res) => {
+          if (res.url) finalImages.push(res.url);
+        });
+      } catch (err) {
+        setUploading(false);
+        setStatusMsg(
+          err instanceof Error
+            ? `Lỗi tải ảnh lên Cloudinary: ${err.message}`
+            : 'Lỗi tải ảnh lên Cloudinary.'
+        );
+        return;
+      }
+      setUploading(false);
+    }
 
     createPlace.mutate({
       name,
@@ -312,7 +395,7 @@ export function AdminPage() {
       priceMax: Number(priceMax) || 0,
       openTime,
       closeTime,
-      images: imageUrl ? [imageUrl] : [],
+      images: finalImages,
       sourceUrl: sourceUrl.trim() || undefined,
     });
   };
@@ -602,29 +685,99 @@ export function AdminPage() {
               />
             </div>
 
-            <div>
+            <div
+              onPaste={handlePasteImages}
+              className="rounded-2xl border border-dashed border-stone-300 bg-stone-50/60 p-3.5 transition focus-within:border-amber-500 dark:border-stone-700 dark:bg-stone-950/40"
+            >
               <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                Hình ảnh địa điểm
+                Hình ảnh địa điểm (chọn nhiều ảnh, dán URL hoặc bấm Ctrl+V để dán ảnh trực tiếp — chỉ tải lên Cloudinary khi bấm Tạo địa điểm)
               </label>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <input
                   type="url"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="URL ảnh (hoặc tải file lên Cloudinary)"
-                  className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
+                  value={imageUrlInput}
+                  onChange={(e) => setImageUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddImageUrl();
+                    }
+                  }}
+                  placeholder="Dán URL ảnh hoặc nhấn Ctrl+V để dán ảnh trực tiếp từ clipboard..."
+                  className="flex-1 rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
                 />
+                {imageUrlInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleAddImageUrl}
+                    className="rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm font-medium text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                  >
+                    Thêm URL
+                  </button>
+                )}
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-100 px-4 py-2.5 text-sm font-medium hover:bg-stone-200 dark:border-stone-700 dark:bg-stone-800">
                   <Upload className="h-4 w-4" />
-                  {uploading ? 'Đang tải...' : 'Upload ảnh'}
+                  Chọn nhiều ảnh
                   <input
                     type="file"
                     accept="image/*"
+                    multiple
                     onChange={handleFileChange}
                     className="hidden"
                   />
                 </label>
               </div>
+
+              {(pendingFiles.length > 0 || imageUrls.length > 0) && (
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-5">
+                  {pendingFiles.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-amber-300 bg-stone-100 dark:border-amber-700 dark:bg-stone-800"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1.5 left-1.5 rounded bg-amber-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        Chờ tải lên
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePendingFile(item.id)}
+                        title="Xóa ảnh này"
+                        className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {imageUrls.map((url) => (
+                    <div
+                      key={url}
+                      className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-stone-200 bg-stone-100 dark:border-stone-700 dark:bg-stone-800"
+                    >
+                      <img
+                        src={url}
+                        alt="URL preview"
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1.5 left-1.5 rounded bg-stone-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        URL
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveImageUrl(url)}
+                        title="Xóa ảnh này"
+                        className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div>
@@ -648,10 +801,14 @@ export function AdminPage() {
 
             <button
               type="submit"
-              disabled={createPlace.isPending}
+              disabled={uploading || createPlace.isPending}
               className="rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
             >
-              {createPlace.isPending ? 'Đang lưu...' : 'Tạo địa điểm'}
+              {uploading
+                ? 'Đang tải ảnh...'
+                : createPlace.isPending
+                  ? 'Đang lưu...'
+                  : 'Tạo địa điểm'}
             </button>
           </form>
 
