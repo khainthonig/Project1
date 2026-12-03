@@ -175,27 +175,113 @@ export function AdminPage() {
   };
 
   const handleGeocodeAddress = async () => {
-    const query = `${address || name}, ${district}, Hà Nội, Việt Nam`.trim();
-    if (!address && !name) {
+    const rawAddress = address.trim();
+    const rawName = name.trim();
+    const rawDistrict = district.trim();
+
+    if (!rawAddress && !rawName) {
       setStatusMsg('Vui lòng nhập địa chỉ hoặc tên quán trước khi tìm tọa độ.');
       return;
     }
+
     setGeocoding(true);
     setStatusMsg('');
+
+    const districtShort = rawDistrict.replace(/^(Phường|Xã)\s+/i, '').trim();
+    const baseText = rawAddress || rawName;
+    // Bỏ tiền tố "Số", số nhà đầu chuỗi (VD: "16 Đường Trung Hoà" -> "Đường Trung Hoà")
+    const firstPart = baseText.split(',')[0].trim();
+    const streetOnly = firstPart
+      .replace(/^(số|so)\s+/i, '')
+      .replace(/^\d+[a-zA-Z]?(?:\/\d+)*\s+/, '')
+      .trim();
+    const streetWithoutPrefix = streetOnly
+      .replace(/^(đường|duong|phố|pho|ngõ|ngo|hẻm|hem)\s+/i, '')
+      .trim();
+
+    const candidateQueries = Array.from(
+      new Set(
+        [
+          `${baseText}, Hà Nội, Việt Nam`,
+          `${firstPart}, ${districtShort}, Hà Nội, Việt Nam`,
+          streetOnly ? `${streetOnly}, ${districtShort}, Hà Nội, Việt Nam` : '',
+          streetWithoutPrefix
+            ? `${streetWithoutPrefix}, ${districtShort}, Hà Nội, Việt Nam`
+            : '',
+          streetOnly ? `${streetOnly}, Hà Nội, Việt Nam` : '',
+          `${baseText}, ${rawDistrict}, Hà Nội, Việt Nam`,
+        ]
+          .map((q) => q.replace(/\s+,/g, ',').replace(/,\s*,+/g, ',').trim())
+          .filter(Boolean)
+      )
+    );
+
+    const broadTypes = new Set([
+      'administrative',
+      'city',
+      'town',
+      'village',
+      'suburb',
+      'quarter',
+      'neighbourhood',
+      'county',
+      'state',
+    ]);
+
+    type NominatimItem = {
+      lat: string;
+      lon: string;
+      display_name?: string;
+      type?: string;
+      addresstype?: string;
+    };
+
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
-          query
-        )}`
-      );
-      const list = (await res.json()) as Array<{ lat: string; lon: string }>;
-      if (list && list.length > 0) {
-        setLatitude(Number(list[0].lat).toFixed(6));
-        setLongitude(Number(list[0].lon).toFixed(6));
-        setStatusMsg('Đã tìm thấy tọa độ từ địa chỉ!');
+      let bestMatch: NominatimItem | null = null;
+      let fallbackMatch: NominatimItem | null = null;
+
+      for (const query of candidateQueries) {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=vn&viewbox=105.28,21.39,106.02,20.56&bounded=1&accept-language=vi&q=${encodeURIComponent(
+            query
+          )}`
+        );
+        if (!res.ok) continue;
+
+        const list = (await res.json()) as NominatimItem[];
+
+        if (!list || list.length === 0) continue;
+
+        if (!fallbackMatch) {
+          fallbackMatch = list[0];
+        }
+
+        const specific = list.find((item) => {
+          const t = (item.addresstype || item.type || '').toLowerCase();
+          return !broadTypes.has(t);
+        });
+
+        if (specific) {
+          bestMatch = specific;
+          break;
+        }
+      }
+
+      const chosen = bestMatch || fallbackMatch;
+      if (chosen) {
+        setLatitude(Number(chosen.lat).toFixed(6));
+        setLongitude(Number(chosen.lon).toFixed(6));
+        const shortLabel = chosen.display_name
+          ? chosen.display_name.split(',').slice(0, 3).join(', ')
+          : `${Number(chosen.lat).toFixed(5)}, ${Number(chosen.lon).toFixed(5)}`;
+        setStatusMsg(
+          bestMatch
+            ? `Đã nhảy tới: ${shortLabel}`
+            : `Chỉ tìm thấy khu vực gần đúng (${shortLabel}). Hãy click lên bản đồ để ghim chính xác số nhà.`
+        );
       } else {
         setStatusMsg(
-          'Không tìm thấy tọa độ tự động. Bạn có thể nhập tay Vĩ độ / Kinh độ (lấy từ Google Maps).'
+          'Không tìm thấy tọa độ tự động. Bạn có thể click thẳng lên bản đồ để ghim vị trí.'
         );
       }
     } catch {
