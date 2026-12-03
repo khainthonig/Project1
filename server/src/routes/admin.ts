@@ -3,6 +3,7 @@ import { Category, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
+import { getAvailableFlashModels } from '../utils/gemini';
 
 const router = Router();
 
@@ -257,67 +258,6 @@ router.get(
     }
   }
 );
-
-let cachedGeminiModels: { key: string; models: string[]; fetchedAt: number } | null =
-  null;
-
-async function getAvailableFlashModels(apiKey: string): Promise<string[]> {
-  const now = Date.now();
-  if (
-    cachedGeminiModels &&
-    cachedGeminiModels.key === apiKey &&
-    now - cachedGeminiModels.fetchedAt < 10 * 60 * 1000
-  ) {
-    return cachedGeminiModels.models;
-  }
-
-  const fallbackList = [
-    'gemini-flash-latest',
-    'gemini-flash-lite-latest',
-    'gemini-2.5-flash',
-  ];
-
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
-        apiKey
-      )}`,
-      { signal: AbortSignal.timeout(8000) }
-    );
-    if (!res.ok) return fallbackList;
-
-    const data = (await res.json()) as {
-      models?: Array<{
-        name: string;
-        supportedGenerationMethods?: string[];
-      }>;
-    };
-
-    const candidates = (data.models || [])
-      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-      .map((m) => m.name.replace(/^models\//, ''))
-      .filter(
-        (name) =>
-          /^gemini-/.test(name) &&
-          !/-(tts|image|transcribe|robotics|computer-use|audio)/i.test(name) &&
-          /(flash|argon|neon)/i.test(name)
-      );
-
-    // Ưu tiên phiên bản mới nhất lên đầu
-    const prioritized = candidates.sort((a, b) => {
-      if (a === 'gemini-flash-latest') return -1;
-      if (b === 'gemini-flash-latest') return 1;
-      return b.localeCompare(a, undefined, { numeric: true });
-    });
-
-    const selected =
-      prioritized.length > 0 ? prioritized.slice(0, 6) : fallbackList;
-    cachedGeminiModels = { key: apiKey, models: selected, fetchedAt: now };
-    return selected;
-  } catch {
-    return fallbackList;
-  }
-}
 
 // POST /api/admin/parse-caption
 router.post(

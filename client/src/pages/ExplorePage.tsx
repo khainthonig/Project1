@@ -1,19 +1,30 @@
-import { useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutGrid, LocateFixed, Map as MapIcon, Search, SlidersHorizontal } from 'lucide-react';
+import { LayoutGrid, LocateFixed, Map as MapIcon, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { favoritesApi, placesApi } from '../services/api';
 import { type Category, CATEGORY_LABELS, HANOI_WARDS } from '../types';
 import { PlaceCard } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
+import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
 import { useAuth } from '../context/AuthContext';
+import { useUserLocation } from '../hooks/useUserLocation';
 
 export function ExplorePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [locatingUser, setLocatingUser] = useState(false);
-  const [locationMsg, setLocationMsg] = useState('');
+  const [smartQuery, setSmartQuery] = useState('');
+  const [smartLoading, setSmartLoading] = useState(false);
+  const {
+    coords: userCoords,
+    address: userAddress,
+    locating: locatingUser,
+    resolvingAddress,
+    locationMsg,
+    setCoords: setUserCoords,
+    requestLocation,
+    clearLocation,
+  } = useUserLocation();
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
@@ -23,6 +34,7 @@ export function ExplorePage() {
   const tag = searchParams.get('tag') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
   const radiusKm = searchParams.get('radiusKm') || '';
+  const aiSummary = searchParams.get('aiSummary') || '';
   const sort =
     (searchParams.get('sort') as
       | 'popular'
@@ -33,46 +45,31 @@ export function ExplorePage() {
   const page = Number(searchParams.get('page') || '1');
 
   const handleFindNearMe = () => {
-    setLocationMsg('');
-    if (userCoords) {
-      setUserCoords(null);
+    if (userCoords && sort === 'nearest') {
+      clearLocation();
       const next = new URLSearchParams(searchParams);
       next.delete('radiusKm');
-      if (sort === 'nearest') next.set('sort', 'popular');
+      next.set('sort', 'popular');
       setSearchParams(next);
       return;
     }
 
-    if (!('geolocation' in navigator)) {
-      setLocationMsg('Trình duyệt không hỗ trợ định vị.');
+    if (userCoords) {
+      const next = new URLSearchParams(searchParams);
+      next.set('sort', 'nearest');
+      next.set('page', '1');
+      setSearchParams(next);
       return;
     }
 
-    setLocatingUser(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        };
-        setUserCoords(coords);
-        setLocatingUser(false);
+    requestLocation({
+      onSuccess: () => {
         const next = new URLSearchParams(searchParams);
         next.set('sort', 'nearest');
         next.set('page', '1');
         setSearchParams(next);
-        if (pos.coords.accuracy > 1000) {
-          setLocationMsg(
-            `Định vị IP trên PC có sai số ~${(pos.coords.accuracy / 1000).toFixed(1)} km. Bạn có thể chuyển sang tab Bản đồ -> "Chọn trên bản đồ" để ghim đúng chỗ.`
-          );
-        }
       },
-      () => {
-        setLocatingUser(false);
-        setLocationMsg('Không thể lấy vị trí. Hãy cho phép quyền vị trí hoặc ghim trên Bản đồ.');
-      },
-      { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 }
-    );
+    });
   };
 
   const updateParam = (key: string, value: string) => {
@@ -141,6 +138,40 @@ export function ExplorePage() {
     },
   });
 
+  const handleSmartSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    const text = smartQuery.trim();
+    if (!text || smartLoading) return;
+
+    setSmartLoading(true);
+    try {
+      const { filters, summary } = await placesApi.smartSearch(text);
+      const next = new URLSearchParams();
+      if (filters.q) next.set('q', filters.q);
+      if (filters.category) next.set('category', filters.category);
+      if (filters.district) next.set('district', filters.district);
+      if (filters.maxPrice) next.set('maxPrice', String(filters.maxPrice));
+      if (filters.tag) next.set('tag', filters.tag);
+      if (filters.sort) {
+        if (filters.sort === 'nearest' && !userCoords) {
+          requestLocation({
+            onSuccess: () => {
+              next.set('sort', 'nearest');
+              setSearchParams(next);
+            },
+          });
+        } else {
+          next.set('sort', filters.sort);
+        }
+      }
+      if (summary) next.set('aiSummary', summary);
+      next.set('page', '1');
+      setSearchParams(next);
+    } finally {
+      setSmartLoading(false);
+    }
+  };
+
   const wardsList = HANOI_WARDS;
 
   return (
@@ -160,7 +191,7 @@ export function ExplorePage() {
             type="button"
             onClick={handleFindNearMe}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-semibold transition ${
-              userCoords
+              userCoords && sort === 'nearest'
                 ? 'border-blue-500 bg-blue-600 text-white'
                 : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-200'
             }`}
@@ -170,7 +201,7 @@ export function ExplorePage() {
             />
             {locatingUser
               ? 'Đang định vị...'
-              : userCoords
+              : userCoords && sort === 'nearest'
                 ? 'Đang lọc gần tôi'
                 : 'Gần tôi'}
           </button>
@@ -206,6 +237,48 @@ export function ExplorePage() {
 
       {/* Filter Bar */}
       <div className="mb-8 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs dark:border-stone-800 dark:bg-stone-900">
+        {/* AI Smart Search Bar */}
+        <form
+          onSubmit={handleSmartSearch}
+          className="mb-3 flex flex-col gap-2 rounded-xl border border-amber-200/80 bg-amber-50/60 p-2 sm:flex-row sm:items-center dark:border-amber-900/40 dark:bg-amber-950/20"
+        >
+          <div className="flex flex-1 items-center gap-2 px-1.5">
+            <Sparkles className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <input
+              type="text"
+              value={smartQuery}
+              onChange={(e) => setSmartQuery(e.target.value)}
+              placeholder='Tìm bằng ngôn ngữ tự nhiên (VD: "quán bún chả ngon gần Hoàn Kiếm" hoặc "cafe chụp ảnh đẹp")...'
+              className="w-full bg-transparent text-sm outline-none placeholder:text-stone-500 dark:placeholder:text-stone-400"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!smartQuery.trim() || smartLoading}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+          >
+            <Sparkles className={`h-3.5 w-3.5 ${smartLoading ? 'animate-spin' : ''}`} />
+            {smartLoading ? 'AI đang phân tích...' : 'Tìm thông minh AI'}
+          </button>
+        </form>
+
+        {aiSummary && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              AI đã lọc: {aiSummary}
+            </span>
+            <button
+              type="button"
+              onClick={() => updateParam('aiSummary', '')}
+              className="rounded p-0.5 hover:bg-amber-200/60 dark:hover:bg-amber-900/60"
+              aria-label="Ẩn tóm tắt AI"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 dark:border-stone-700 dark:bg-stone-950">
             <Search className="h-4 w-4 shrink-0 text-stone-400" />
@@ -253,6 +326,12 @@ export function ExplorePage() {
             <option value="50000">Dưới 50k</option>
             <option value="100000">Dưới 100k</option>
             <option value="200000">Dưới 200k</option>
+            {maxPrice &&
+              !['50000', '100000', '200000'].includes(maxPrice) && (
+                <option value={maxPrice}>
+                  Dưới {Math.round(Number(maxPrice) / 1000)}k
+                </option>
+              )}
           </select>
 
           <select
@@ -269,29 +348,41 @@ export function ExplorePage() {
         </div>
 
         {userCoords && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
-            <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
-              Bán kính quanh bạn:
-            </span>
-            {[
-              { label: 'Tất cả', val: '' },
-              { label: 'Trong 2 km', val: '2' },
-              { label: 'Trong 5 km', val: '5' },
-              { label: 'Trong 10 km', val: '10' },
-            ].map((r) => (
-              <button
-                key={r.val}
-                type="button"
-                onClick={() => updateParam('radiusKm', r.val)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  radiusKm === r.val
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
-                }`}
-              >
-                {r.label}
-              </button>
-            ))}
+          <div className="mt-3 space-y-2 border-t border-stone-100 pt-3 dark:border-stone-800">
+            {(userAddress || resolvingAddress) && (
+              <p className="flex items-center gap-1.5 text-xs font-medium text-stone-700 dark:text-stone-300">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                <span>
+                  {resolvingAddress && !userAddress
+                    ? 'Đang xác định địa chỉ của bạn...'
+                    : `Vị trí hiện tại: ${userAddress}`}
+                </span>
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                Bán kính quanh bạn:
+              </span>
+              {[
+                { label: 'Tất cả', val: '' },
+                { label: 'Trong 2 km', val: '2' },
+                { label: 'Trong 5 km', val: '5' },
+                { label: 'Trong 10 km', val: '10' },
+              ].map((r) => (
+                <button
+                  key={r.val}
+                  type="button"
+                  onClick={() => updateParam('radiusKm', r.val)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                    radiusKm === r.val
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -336,6 +427,27 @@ export function ExplorePage() {
           </div>
         )}
       </div>
+
+      {/* Nearby Suggestion Banner / Section (shown when not already sorting main grid by nearest) */}
+      {sort !== 'nearest' && viewMode === 'grid' && (
+        <NearbyPlacesSection
+          coords={userCoords}
+          address={userAddress}
+          resolvingAddress={resolvingAddress}
+          locating={locatingUser}
+          locationMsg={locationMsg}
+          onRequestLocation={() => requestLocation()}
+          onClearLocation={() => {
+            clearLocation();
+            if (radiusKm) updateParam('radiusKm', '');
+          }}
+          favoriteIds={favoriteIds}
+          onToggleFavorite={
+            user ? (placeId) => toggleFavMutation.mutate(placeId) : undefined
+          }
+          variant="explore"
+        />
+      )}
 
       {/* Results */}
       {isLoading && (

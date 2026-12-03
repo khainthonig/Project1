@@ -12,6 +12,8 @@ import {
 import { placesApi } from '../services/api';
 import { HANOI_WARDS } from '../types';
 import { PlaceCard } from '../components/PlaceCard';
+import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
+import { useUserLocation } from '../hooks/useUserLocation';
 
 const COLLECTIONS = [
   {
@@ -39,7 +41,18 @@ const COLLECTIONS = [
 
 export function HomePage() {
   const [searchText, setSearchText] = useState('');
+  const [smartMode, setSmartMode] = useState(true);
+  const [searching, setSearching] = useState(false);
   const navigate = useNavigate();
+  const {
+    coords,
+    address,
+    locating,
+    resolvingAddress,
+    locationMsg,
+    requestLocation,
+    clearLocation,
+  } = useUserLocation();
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['places', 'featured'],
@@ -47,10 +60,40 @@ export function HomePage() {
     retry: 1,
   });
 
+  const runSearch = async (rawQuery: string) => {
+    const q = rawQuery.trim();
+    if (!q) {
+      navigate('/explore');
+      return;
+    }
+
+    if (!smartMode) {
+      navigate(`/explore?q=${encodeURIComponent(q)}`);
+      return;
+    }
+
+    setSearching(true);
+    try {
+      const { filters, summary } = await placesApi.smartSearch(q);
+      const params = new URLSearchParams();
+      if (filters.q) params.set('q', filters.q);
+      if (filters.category) params.set('category', filters.category);
+      if (filters.district) params.set('district', filters.district);
+      if (filters.maxPrice) params.set('maxPrice', String(filters.maxPrice));
+      if (filters.tag) params.set('tag', filters.tag);
+      if (filters.sort) params.set('sort', filters.sort);
+      if (summary) params.set('aiSummary', summary);
+      navigate(`/explore?${params.toString()}`);
+    } catch {
+      navigate(`/explore?q=${encodeURIComponent(q)}`);
+    } finally {
+      setSearching(false);
+    }
+  };
+
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
-    const q = searchText.trim();
-    navigate(q ? `/explore?q=${encodeURIComponent(q)}` : '/explore');
+    void runSearch(searchText);
   };
 
   return (
@@ -81,16 +124,56 @@ export function HomePage() {
                 type="text"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Tìm tên quán, món ăn hoặc khu vực / phường (VD: Tây Hồ, Phở)..."
+                placeholder={
+                  smartMode
+                    ? 'VD: "quán bún chả ngon gần Hoàn Kiếm" hoặc "cafe chụp ảnh đẹp"...'
+                    : 'Tìm tên quán, món ăn hoặc khu vực / phường...'
+                }
                 className="w-full bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-stone-400"
               />
               <button
-                type="submit"
-                className="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
+                type="button"
+                onClick={() => setSmartMode((v) => !v)}
+                title="Bật/tắt Tìm kiếm thông minh bằng AI"
+                className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                  smartMode
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                    : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
+                }`}
               >
-                Tìm kiếm
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">AI</span>
+              </button>
+              <button
+                type="submit"
+                disabled={searching}
+                className="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
+              >
+                {searching ? 'Đang lọc...' : 'Tìm kiếm'}
               </button>
             </form>
+
+            {smartMode && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
+                <span>Thử hỏi AI:</span>
+                {[
+                  'quán bún chả ngon gần Hoàn Kiếm',
+                  'cafe chụp ảnh đẹp ban ngày',
+                ].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    onClick={() => {
+                      setSearchText(sample);
+                      void runSearch(sample);
+                    }}
+                    className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-white dark:bg-stone-800 dark:text-amber-300"
+                  >
+                    "{sample}"
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="mt-5 flex flex-wrap gap-2">
               <Link
@@ -118,6 +201,18 @@ export function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* Nearby Places */}
+      <NearbyPlacesSection
+        coords={coords}
+        address={address}
+        resolvingAddress={resolvingAddress}
+        locating={locating}
+        locationMsg={locationMsg}
+        onRequestLocation={() => requestLocation()}
+        onClearLocation={clearLocation}
+        variant="home"
+      />
 
       {/* Curated Collections */}
       <section className="mx-auto max-w-6xl px-4 sm:px-6">
