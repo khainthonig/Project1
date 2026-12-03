@@ -1,0 +1,228 @@
+import { type FormEvent, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowRight,
+  Coffee,
+  MapPin,
+  Search,
+  Sparkles,
+  Utensils,
+} from 'lucide-react';
+import { placesApi } from '../services/api';
+import { HANOI_WARDS } from '../types';
+import { PlaceCard } from '../components/PlaceCard';
+
+const COLLECTIONS = [
+  {
+    title: 'Cà phê view Hồ Tây',
+    subtitle: 'Không gian thoáng đãng, ngắm hoàng hôn cực chill',
+    query: '/explore?category=CAFE&district=Tây%20Hồ',
+    image:
+      'https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Ăn đêm Phố Cổ',
+    subtitle: 'Tống Duy Tân, Tạ Hiện và những món ngon mở khuya',
+    query: '/explore?category=FOOD&tag=mo-khuya',
+    image:
+      'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Vui chơi cuối tuần',
+    subtitle: 'Tổ hợp nghệ thuật, phố đi bộ và trải nghiệm mới lạ',
+    query: '/explore?category=ENTERTAINMENT',
+    image:
+      'https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=800&q=80',
+  },
+];
+
+export function HomePage() {
+  const [searchText, setSearchText] = useState('');
+  const navigate = useNavigate();
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['places', 'featured'],
+    queryFn: () => placesApi.list({ limit: 8, sort: 'popular' }),
+    retry: 1,
+  });
+
+  const handleSearch = (e: FormEvent) => {
+    e.preventDefault();
+    const q = searchText.trim();
+    navigate(q ? `/explore?q=${encodeURIComponent(q)}` : '/explore');
+  };
+
+  return (
+    <div className="space-y-14 pb-16">
+      {/* Hero */}
+      <section className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-50 via-orange-50/70 to-stone-100 p-6 sm:p-12 dark:from-stone-900 dark:via-stone-900 dark:to-amber-950/30">
+          <div className="relative z-10 max-w-2xl">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-xs font-semibold text-amber-700 shadow-xs dark:bg-stone-800 dark:text-amber-300">
+              <Sparkles className="h-3.5 w-3.5" />
+              Cẩm nang đi chơi &amp; ăn uống Hà Nội
+            </span>
+            <h1 className="mt-4 text-3xl font-extrabold tracking-tight sm:text-5xl">
+              Hôm nay đi đâu, ăn gì &amp; uống cà phê ở{' '}
+              <span className="text-amber-600 dark:text-amber-400">Hà Nội</span>?
+            </h1>
+            <p className="mt-3 text-sm text-stone-600 sm:text-base dark:text-stone-400">
+              Tìm nhanh quán cà phê chạy deadline, quán ăn ngon lâu đời hay tổ
+              hợp vui chơi cuối tuần theo từng khu vực và ngân sách.
+            </p>
+
+            <form
+              onSubmit={handleSearch}
+              className="mt-6 flex items-center gap-2 rounded-2xl border border-stone-200 bg-white p-2 shadow-sm dark:border-stone-700 dark:bg-stone-900"
+            >
+              <Search className="ml-2 h-5 w-5 shrink-0 text-stone-400" />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Tìm tên quán, món ăn hoặc khu vực / phường (VD: Tây Hồ, Phở)..."
+                className="w-full bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-stone-400"
+              />
+              <button
+                type="submit"
+                className="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
+              >
+                Tìm kiếm
+              </button>
+            </form>
+
+            <div className="mt-5 flex flex-wrap gap-2">
+              <Link
+                to="/explore?category=CAFE"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-4 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-white dark:bg-stone-800 dark:text-stone-200"
+              >
+                <Coffee className="h-4 w-4 text-amber-600" />
+                Cà phê
+              </Link>
+              <Link
+                to="/explore?category=FOOD"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-4 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-white dark:bg-stone-800 dark:text-stone-200"
+              >
+                <Utensils className="h-4 w-4 text-amber-600" />
+                Ăn uống
+              </Link>
+              <Link
+                to="/explore?category=ENTERTAINMENT"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-4 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-white dark:bg-stone-800 dark:text-stone-200"
+              >
+                <Sparkles className="h-4 w-4 text-amber-600" />
+                Vui chơi
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Curated Collections */}
+      <section className="mx-auto max-w-6xl px-4 sm:px-6">
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+            Bộ sưu tập gợi ý
+          </h2>
+          <Link
+            to="/explore"
+            className="inline-flex items-center gap-1 text-sm font-semibold text-amber-600 hover:underline dark:text-amber-400"
+          >
+            Xem tất cả <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-3">
+          {COLLECTIONS.map((col) => (
+            <Link
+              key={col.title}
+              to={col.query}
+              className="group relative aspect-[16/10] overflow-hidden rounded-2xl bg-stone-200 dark:bg-stone-800"
+            >
+              <img
+                src={col.image}
+                alt={col.title}
+                className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+              <div className="absolute right-4 bottom-4 left-4 text-white">
+                <h3 className="text-lg font-bold">{col.title}</h3>
+                <p className="mt-0.5 text-xs text-stone-200">{col.subtitle}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* Featured Places */}
+      <section className="mx-auto max-w-6xl px-4 sm:px-6">
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+            Địa điểm nổi bật
+          </h2>
+          <Link
+            to="/explore"
+            className="inline-flex items-center gap-1 text-sm font-semibold text-amber-600 hover:underline dark:text-amber-400"
+          >
+            Khám phá thêm <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+
+        {isLoading && (
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="h-72 animate-pulse rounded-2xl bg-stone-200 dark:bg-stone-800"
+              />
+            ))}
+          </div>
+        )}
+
+        {isError && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            Chưa kết nối được tới API Backend / Database. Hãy kiểm tra{' '}
+            <code>server/.env</code> và khởi động server để hiển thị danh sách
+            địa điểm từ PostgreSQL.
+          </div>
+        )}
+
+        {data && data.items.length > 0 && (
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {data.items.map((place) => (
+              <PlaceCard key={place.id} place={place} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Wards Quick Links */}
+      <section className="mx-auto max-w-6xl px-4 sm:px-6">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-xl font-bold tracking-tight">
+            Khám phá theo phường / xã
+          </h2>
+          <Link
+            to="/explore"
+            className="text-sm font-semibold text-amber-600 hover:underline dark:text-amber-400"
+          >
+            Xem đủ {HANOI_WARDS.length} phường/xã
+          </Link>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          {HANOI_WARDS.slice(0, 12).map((ward) => (
+            <Link
+              key={ward}
+              to={`/explore?district=${encodeURIComponent(ward)}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-700 transition hover:border-amber-500 hover:text-amber-700 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300 dark:hover:border-amber-500 dark:hover:text-amber-400"
+            >
+              <MapPin className="h-3.5 w-3.5 text-amber-600" />
+              {ward}
+            </Link>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

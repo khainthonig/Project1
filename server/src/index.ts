@@ -1,0 +1,46 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import authRoutes from './routes/auth';
+import placesRoutes from './routes/places';
+import reviewsRoutes from './routes/reviews';
+import favoritesRoutes from './routes/favorites';
+import uploadRoutes from './routes/upload';
+import adminRoutes from './routes/admin';
+import { errorHandler } from './middlewares/errorHandler';
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    credentials: true,
+  })
+);
+app.use(express.json());
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'hanoi-places-api',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/places', placesRoutes);
+app.use('/api', reviewsRoutes);
+app.use('/api/favorites', favoritesRoutes);
+app.use('/api/upload', uploadRoutes);
+app.use('/api/admin', adminRoutes);
+
+app.use((_req, res) => {
+  res.status(404).json({ message: 'Endpoint không tồn tại.' });
+});
+
+app.use(errorHandler);
+
+app.listen(PORT, () => {
+  console.log(`Server is running on http://localhost:${PORT}`);
+});

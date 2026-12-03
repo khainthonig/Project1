@@ -1,0 +1,356 @@
+import { type FormEvent, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Clock,
+  ExternalLink,
+  Heart,
+  MapPin,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import { favoritesApi, placesApi, reviewsApi } from '../services/api';
+import { CATEGORY_LABELS } from '../types';
+import { formatPriceRange } from '../components/PlaceCard';
+import { MapView } from '../components/MapView';
+import { useAuth } from '../context/AuthContext';
+
+export function PlaceDetailPage() {
+  const { slug } = useParams<{ slug: string }>();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [reviewError, setReviewError] = useState('');
+
+  const { data: place, isLoading, isError } = useQuery({
+    queryKey: ['place', slug],
+    queryFn: () => placesApi.getBySlug(slug!),
+    enabled: Boolean(slug),
+  });
+
+  const { data: favData } = useQuery({
+    queryKey: ['favorites'],
+    queryFn: favoritesApi.list,
+    enabled: Boolean(user),
+  });
+
+  const isFavorited = Boolean(
+    place && favData?.items.some((item) => item.id === place.id)
+  );
+
+  const toggleFav = useMutation({
+    mutationFn: () => favoritesApi.toggle(place!.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['favorites'] });
+    },
+  });
+
+  const createReview = useMutation({
+    mutationFn: () =>
+      reviewsApi.create(place!.id, {
+        rating,
+        comment,
+      }),
+    onSuccess: () => {
+      setComment('');
+      setRating(5);
+      setReviewError('');
+      queryClient.invalidateQueries({ queryKey: ['place', slug] });
+    },
+    onError: (err: Error) => {
+      setReviewError(err.message);
+    },
+  });
+
+  const deleteReview = useMutation({
+    mutationFn: reviewsApi.remove,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['place', slug] });
+    },
+  });
+
+  const handleReviewSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!comment.trim()) {
+      setReviewError('Vui lòng nhập nhận xét.');
+      return;
+    }
+    createReview.mutate();
+  };
+
+  if (isLoading) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+        <div className="h-80 animate-pulse rounded-3xl bg-stone-200 dark:bg-stone-800" />
+      </div>
+    );
+  }
+
+  if (isError || !place) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-12 text-center sm:px-6">
+        <p className="text-lg font-semibold">Không tìm thấy địa điểm này.</p>
+        <Link
+          to="/explore"
+          className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-amber-600 hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" /> Quay lại danh sách
+        </Link>
+      </div>
+    );
+  }
+
+  const mainImage =
+    place.images[0] ||
+    'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=1000&q=80';
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <Link
+        to="/explore"
+        className="mb-5 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-amber-600 dark:text-stone-400"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Quay lại Khám phá
+      </Link>
+
+      {/* Hero Image & Header */}
+      <div className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-xs dark:border-stone-800 dark:bg-stone-900">
+        <div className="aspect-[16/8] w-full overflow-hidden bg-stone-200 dark:bg-stone-800">
+          <img
+            src={mainImage}
+            alt={place.name}
+            className="h-full w-full object-cover"
+          />
+        </div>
+
+        <div className="p-6 sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                {CATEGORY_LABELS[place.category]} · {place.district}
+              </span>
+              <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-4xl">
+                {place.name}
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                <Star className="h-5 w-5 fill-current" />
+                <span className="text-lg font-bold">
+                  {place.avgRating.toFixed(1)}
+                </span>
+                <span className="text-xs opacity-80">
+                  ({place.reviewCount})
+                </span>
+              </div>
+
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => toggleFav.mutate()}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-semibold transition ${
+                    isFavorited
+                      ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-400'
+                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200'
+                  }`}
+                >
+                  <Heart
+                    className={`h-4 w-4 ${isFavorited ? 'fill-current' : ''}`}
+                  />
+                  {isFavorited ? 'Đã lưu' : 'Lưu'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <p className="mt-4 leading-relaxed text-stone-600 dark:text-stone-300">
+            {place.description}
+          </p>
+
+          <div className="mt-6 grid gap-3 border-t border-stone-100 pt-5 text-sm sm:grid-cols-3 dark:border-stone-800">
+            <div className="flex items-start gap-2 text-stone-600 dark:text-stone-300">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>{place.address}</span>
+            </div>
+            <div className="flex items-center gap-2 text-stone-600 dark:text-stone-300">
+              <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                Giờ mở cửa: {place.openTime || '?'} - {place.closeTime || '?'}
+              </span>
+            </div>
+            <div className="font-medium text-stone-700 dark:text-stone-200">
+              Giá tham khảo: {formatPriceRange(place.priceMin, place.priceMax)}
+            </div>
+          </div>
+
+          {place.tags.length > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {place.tags.map((tag) => (
+                <Link
+                  key={tag.id}
+                  to={`/explore?tag=${tag.slug}`}
+                  className="rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-700 hover:bg-amber-100 dark:bg-stone-800 dark:text-stone-300"
+                >
+                  #{tag.name}
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {place.sourceUrl && (
+            <div className="mt-5 border-t border-stone-100 pt-4 dark:border-stone-800">
+              <a
+                href={place.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-4 py-2 text-sm font-medium text-stone-700 transition hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+              >
+                <ExternalLink className="h-4 w-4 text-amber-600" />
+                Xem bài review gốc trên mạng xã hội
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Nhúng video TikTok nếu sourceUrl là link video TikTok */}
+      {(() => {
+        const match = place.sourceUrl?.match(/tiktok\.com\/@[^/]+\/video\/(\d+)/i);
+        if (!match) return null;
+        return (
+          <section className="mt-8">
+            <h2 className="mb-3 text-lg font-bold">Video review từ TikTok</h2>
+            <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
+              <iframe
+                src={`https://www.tiktok.com/embed/v2/${match[1]}`}
+                className="h-[540px] w-full max-w-sm border-0"
+                allowFullScreen
+                title="TikTok review"
+              />
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Map */}
+      {place.latitude != null && place.longitude != null && (
+        <section className="mt-8">
+          <h2 className="mb-3 text-lg font-bold">Vị trí trên bản đồ</h2>
+          <MapView places={[place]} heightClass="h-[300px]" />
+        </section>
+      )}
+
+      {/* Reviews */}
+      <section className="mt-10 space-y-6">
+        <h2 className="text-xl font-bold">
+          Đánh giá từ cộng đồng ({place.reviewCount})
+        </h2>
+
+        {user ? (
+          <form
+            onSubmit={handleReviewSubmit}
+            className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"
+          >
+            <div className="mb-3 flex items-center gap-2">
+              <span className="text-sm font-medium">Chấm điểm:</span>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setRating(star)}
+                  className={`p-1 ${
+                    star <= rating
+                      ? 'text-amber-500'
+                      : 'text-stone-300 dark:text-stone-700'
+                  }`}
+                >
+                  <Star className="h-5 w-5 fill-current" />
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              rows={3}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Chia sẻ trải nghiệm của bạn về đồ uống, món ăn, không gian..."
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm outline-none focus:border-amber-500 dark:border-stone-700 dark:bg-stone-950"
+            />
+            {reviewError && (
+              <p className="mt-2 text-xs text-rose-500">{reviewError}</p>
+            )}
+            <div className="mt-3 flex justify-end">
+              <button
+                type="submit"
+                disabled={createReview.isPending}
+                className="rounded-xl bg-amber-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+              >
+                {createReview.isPending ? 'Đang gửi...' : 'Gửi đánh giá'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 text-sm text-stone-600 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-400">
+            <Link to="/auth" className="font-semibold text-amber-600 underline">
+              Đăng nhập
+            </Link>{' '}
+            để viết đánh giá cho địa điểm này.
+          </div>
+        )}
+
+        <div className="space-y-4">
+          {place.reviews && place.reviews.length > 0 ? (
+            place.reviews.map((rev) => (
+              <div
+                key={rev.id}
+                className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-600 text-xs font-bold text-white">
+                      {rev.user.name.charAt(0).toUpperCase()}
+                    </span>
+                    <div>
+                      <p className="text-sm font-semibold">{rev.user.name}</p>
+                      <p className="text-xs text-stone-400">
+                        {new Date(rev.createdAt).toLocaleDateString('vi-VN')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-amber-500">
+                      <Star className="h-4 w-4 fill-current" />
+                      {rev.rating}
+                    </span>
+                    {(user?.id === rev.userId || user?.role === 'ADMIN') && (
+                      <button
+                        type="button"
+                        onClick={() => deleteReview.mutate(rev.id)}
+                        className="text-stone-400 hover:text-rose-500"
+                        title="Xóa đánh giá"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="mt-3 text-sm text-stone-700 dark:text-stone-300">
+                  {rev.comment}
+                </p>
+              </div>
+            ))
+          ) : (
+            <p className="text-sm text-stone-500">
+              Chưa có đánh giá nào. Hãy là người đầu tiên chia sẻ cảm nhận!
+            </p>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

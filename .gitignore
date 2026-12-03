@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+client/dist/
+server/dist/
+
+# Environment variables (Không đẩy file chứa key bí mật lên GitHub)
+.env
+.env.local
+.env.*.local
+client/.env
+server/.env
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
