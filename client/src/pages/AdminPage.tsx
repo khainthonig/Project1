@@ -60,6 +60,7 @@ export function AdminPage() {
   const [sourceUrl, setSourceUrl] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
+  const [coordInput, setCoordInput] = useState('');
   const [geocoding, setGeocoding] = useState(false);
   const [rawCaption, setRawCaption] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -110,6 +111,7 @@ export function AdminPage() {
     setSourceUrl('');
     setLatitude('');
     setLongitude('');
+    setCoordInput('');
     setRawCaption('');
   };
 
@@ -304,6 +306,57 @@ export function AdminPage() {
     }
   };
 
+  const handleApplyCoordOrMapLink = async () => {
+    const text = coordInput.trim();
+    if (!text) return;
+
+    // 1. Dạng link Google Maps đầy đủ hoặc cặp tọa độ
+    const googleAtMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    const google3d4dMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+    const pairMatch = text.match(/(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)/);
+
+    const match = google3d4dMatch || googleAtMatch || pairMatch;
+    if (match) {
+      const lat = Number(match[1]);
+      const lng = Number(match[2]);
+      if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
+        setCoordInput('');
+        setStatusMsg(`Đã ghim đúng tọa độ (${lat.toFixed(5)}, ${lng.toFixed(5)})!`);
+        return;
+      }
+    }
+
+    // 2. Link rút gọn Google Maps (VD: https://maps.app.goo.gl/...)
+    if (/^https?:\/\//i.test(text)) {
+      setGeocoding(true);
+      setStatusMsg('');
+      try {
+        const res = await adminApi.resolveMapLink(text);
+        setLatitude(res.latitude.toFixed(6));
+        setLongitude(res.longitude.toFixed(6));
+        setCoordInput('');
+        setStatusMsg(
+          `Đã giải nén link Google Maps và ghim tọa độ (${res.latitude}, ${res.longitude})!`
+        );
+      } catch (err) {
+        setStatusMsg(
+          err instanceof Error
+            ? err.message
+            : 'Không đọc được tọa độ từ link Google Maps này.'
+        );
+      } finally {
+        setGeocoding(false);
+      }
+      return;
+    }
+
+    setStatusMsg(
+      'Không đọc được tọa độ. Hãy dán cặp số (VD: 21.0235, 105.8271) hoặc link Google Maps.'
+    );
+  };
+
   const handleGeocodeAddress = async () => {
     const rawAddr = (address || name).trim();
     if (!rawAddr) {
@@ -334,73 +387,117 @@ export function AdminPage() {
         : '',
     ].filter(Boolean);
 
+    const districtShort = district.replace(/^(Phường|Xã)\s+/i, '').trim();
+    const arcgisQueries = [
+      `${normalizedAddr}, ${districtShort}, Hà Nội`,
+      simplifiedStreet && simplifiedStreet !== normalizedAddr
+        ? `${simplifiedStreet}, ${districtShort}, Hà Nội`
+        : '',
+      `${normalizedAddr}, Hà Nội`,
+      simplifiedStreet && simplifiedStreet !== normalizedAddr
+        ? `${simplifiedStreet}, Hà Nội`
+        : '',
+    ].filter(Boolean);
+
     try {
-      for (const q of nominatimQueries) {
-        const nomRes = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&limit=1&${hanoiBox}&q=${encodeURIComponent(
-            q
-          )}`
-        );
-        const nomList = (await nomRes.json()) as Array<{
-          lat: string;
-          lon: string;
-          display_name?: string;
-        }>;
-        if (nomList && nomList.length > 0) {
-          setLatitude(Number(nomList[0].lat).toFixed(6));
-          setLongitude(Number(nomList[0].lon).toFixed(6));
-          setStatusMsg(
-            `Đã nhảy tới: ${nomList[0].display_name || q} (bạn có thể click lại lên bản đồ để chỉnh chính xác từng mét).`
+      // 1. Ưu tiên ArcGIS World Geocoder (nhận diện tốt số nhà, ngõ tiếng Việt)
+      for (const q of arcgisQueries) {
+        try {
+          const arcRes = await fetch(
+            `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&countryCode=VNM&outFields=Addr_type&location=105.8542,21.0285&SingleLine=${encodeURIComponent(
+              q
+            )}`
           );
-          return;
+          if (arcRes.ok) {
+            const arcData = (await arcRes.json()) as {
+              candidates?: Array<{
+                address?: string;
+                location?: { x: number; y: number };
+                score?: number;
+                attributes?: { Addr_type?: string };
+              }>;
+            };
+            const best = arcData.candidates?.[0];
+            const addrType = best?.attributes?.Addr_type || '';
+            const isGenericCity =
+              addrType === 'Locality' ||
+              (best?.location &&
+                Math.abs(best.location.y - 21.03333) < 0.0005 &&
+                Math.abs(best.location.x - 105.83333) < 0.0005);
+
+            if (best?.location && (best.score ?? 0) >= 75 && !isGenericCity) {
+              setLatitude(Number(best.location.y).toFixed(6));
+              setLongitude(Number(best.location.x).toFixed(6));
+              setStatusMsg(
+                `Đã nhảy tới: ${best.address || q} (bạn có thể click lại lên bản đồ hoặc dán link Google Maps để chỉnh chính xác từng mét).`
+              );
+              return;
+            }
+          }
+        } catch {
+          // Bỏ qua nếu ArcGIS lỗi mạng, chuyển sang dịch vụ dự phòng
         }
       }
 
-      const photonRes = await fetch(
-        `https://photon.komoot.io/api/?q=${encodeURIComponent(
-          `${normalizedAddr}, Hà Nội`
-        )}&lat=21.0285&lon=105.8542&limit=1`
-      );
-      const photonData = (await photonRes.json()) as {
-        features?: Array<{
-          geometry?: { coordinates?: [number, number] };
-          properties?: { name?: string; street?: string };
-        }>;
-      };
-      const feat = photonData.features?.[0];
-      const coords = feat?.geometry?.coordinates;
-      if (coords) {
-        setLatitude(Number(coords[1]).toFixed(6));
-        setLongitude(Number(coords[0]).toFixed(6));
-        setStatusMsg(
-          `Đã nhảy tới vị trí gần đúng (${feat?.properties?.street || feat?.properties?.name || normalizedAddr}).`
+      // 2. Dự phòng qua Photon (tìm mờ tên đường tiếng Việt)
+      try {
+        const photonRes = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(
+            `${normalizedAddr}, Hà Nội`
+          )}&lat=21.0285&lon=105.8542&limit=1`
         );
-        return;
+        if (photonRes.ok) {
+          const photonData = (await photonRes.json()) as {
+            features?: Array<{
+              geometry?: { coordinates?: [number, number] };
+              properties?: { name?: string; street?: string };
+            }>;
+          };
+          const feat = photonData.features?.[0];
+          const coords = feat?.geometry?.coordinates;
+          if (coords) {
+            setLatitude(Number(coords[1]).toFixed(6));
+            setLongitude(Number(coords[0]).toFixed(6));
+            setStatusMsg(
+              `Đã nhảy tới vị trí gần đúng (${feat?.properties?.street || feat?.properties?.name || normalizedAddr}).`
+            );
+            return;
+          }
+        }
+      } catch {
+        // Chuyển tiếp sang Nominatim
       }
 
-      const wardRes = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&${hanoiBox}&q=${encodeURIComponent(
-          `${district}, Hà Nội`
-        )}`
-      );
-      const wardList = (await wardRes.json()) as Array<{
-        lat: string;
-        lon: string;
-      }>;
-      if (wardList && wardList.length > 0) {
-        setLatitude(Number(wardList[0].lat).toFixed(6));
-        setLongitude(Number(wardList[0].lon).toFixed(6));
-        setStatusMsg(
-          `Không tìm thấy số nhà cụ thể, đã nhảy về tâm ${district}. Bạn click lên bản đồ để ghim đúng chỗ nhé.`
-        );
-        return;
+      // 3. Dự phòng qua Nominatim
+      for (const q of [...nominatimQueries, `${district}, Hà Nội`]) {
+        try {
+          const nomRes = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&limit=1&${hanoiBox}&q=${encodeURIComponent(
+              q
+            )}`
+          );
+          if (!nomRes.ok) continue;
+          const nomList = (await nomRes.json()) as Array<{
+            lat: string;
+            lon: string;
+            display_name?: string;
+          }>;
+          if (nomList && nomList.length > 0) {
+            setLatitude(Number(nomList[0].lat).toFixed(6));
+            setLongitude(Number(nomList[0].lon).toFixed(6));
+            setStatusMsg(
+              `Đã nhảy tới: ${nomList[0].display_name || q} (bạn có thể click lại lên bản đồ để chỉnh chính xác từng mét).`
+            );
+            return;
+          }
+        } catch {
+          // Tiếp tục thử query/dịch vụ tiếp theo
+        }
       }
 
       setStatusMsg(
         'Không tìm thấy tọa độ tự động. Bạn có thể kéo bản đồ và click trực tiếp để ghim.'
       );
-    } catch {
-      setStatusMsg('Lỗi kết nối dịch vụ tìm tọa độ.');
     } finally {
       setGeocoding(false);
     }
@@ -748,9 +845,31 @@ export function AdminPage() {
                     setLongitude(String(lng));
                   }}
                 />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={coordInput}
+                    onChange={(e) => setCoordInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyCoordOrMapLink();
+                      }
+                    }}
+                    placeholder="Hoặc dán tọa độ (21.0235, 105.8271) / link Google Maps để ghim chuẩn từng mét..."
+                    className="min-w-[220px] flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs outline-none dark:border-stone-700 dark:bg-stone-950"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyCoordOrMapLink}
+                    className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
+                  >
+                    Áp dụng tọa độ
+                  </button>
+                </div>
                 <p className="mt-1 text-[11px] text-stone-500">
-                  Click thẳng lên bản đồ để ghim chính xác vị trí quán (hệ thống
-                  sẽ tự lưu Vĩ độ / Kinh độ vào Database).
+                  Click thẳng lên bản đồ hoặc dán tọa độ từ Google Maps để ghim
+                  chính xác vị trí quán.
                 </p>
               </div>
             </div>

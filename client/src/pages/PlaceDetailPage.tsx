@@ -10,6 +10,7 @@ import {
   Heart,
   MapPin,
   Maximize2,
+  Navigation,
   Star,
   Trash2,
   X,
@@ -340,8 +341,24 @@ export function PlaceDetailPage() {
             </div>
           )}
 
-          {place.sourceUrl && (
-            <div className="mt-5 border-t border-stone-100 pt-4 dark:border-stone-800">
+          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-stone-100 pt-4 dark:border-stone-800">
+            <a
+              href={
+                place.latitude != null && place.longitude != null
+                  ? `https://www.google.com/maps/dir/?api=1&destination=${place.latitude},${place.longitude}`
+                  : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+                      `${place.name}, ${place.address}`
+                    )}`
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
+            >
+              <Navigation className="h-4 w-4" />
+              Chỉ đường trên Google Maps
+            </a>
+
+            {place.sourceUrl && (
               <a
                 href={place.sourceUrl}
                 target="_blank"
@@ -351,8 +368,8 @@ export function PlaceDetailPage() {
                 <ExternalLink className="h-4 w-4 text-amber-600" />
                 Xem bài review gốc trên mạng xã hội
               </a>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 

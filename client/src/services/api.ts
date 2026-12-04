@@ -191,6 +191,14 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({ caption }),
     }),
+  resolveMapLink: (url: string) =>
+    request<{ latitude: number; longitude: number; resolvedUrl: string }>(
+      '/admin/resolve-map-link',
+      {
+        method: 'POST',
+        body: JSON.stringify({ url }),
+      }
+    ),
 };
 
 export interface ChatHistoryItem {

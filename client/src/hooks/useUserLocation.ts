@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface UserCoords {
   lat: number;
@@ -114,6 +114,41 @@ function formatVietnameseAddress(data: NominatimResponse): string | null {
 }
 
 async function reverseGeocode(lat: number, lng: number): Promise<string | null> {
+  // 1. Ưu tiên ArcGIS reverseGeocode (ổn định, không bị lỗi DNS Nominatim)
+  try {
+    const arcUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=${encodeURIComponent(
+      lng
+    )},${encodeURIComponent(lat)}`;
+    const arcRes = await fetch(arcUrl, {
+      headers: { Accept: 'application/json' },
+    });
+    if (arcRes.ok) {
+      const arcData = (await arcRes.json()) as {
+        address?: {
+          LongLabel?: string;
+          ShortLabel?: string;
+          Address?: string;
+          Neighborhood?: string;
+          District?: string;
+          City?: string;
+        };
+      };
+      const a = arcData.address;
+      if (a) {
+        const parts = [
+          a.Address || a.ShortLabel,
+          a.Neighborhood || a.District,
+          a.City,
+        ].filter((p, i, arr) => Boolean(p) && arr.indexOf(p) === i);
+        if (parts.length > 0) return parts.join(', ');
+        if (a.LongLabel) return a.LongLabel;
+      }
+    }
+  } catch {
+    // Fallback sang Nominatim bên dưới
+  }
+
+  // 2. Dự phòng Nominatim
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
       lat
@@ -142,8 +177,11 @@ export function useUserLocation() {
   const [locating, setLocating] = useState(false);
   const [resolvingAddress, setResolvingAddress] = useState(false);
   const [locationMsg, setLocationMsg] = useState('');
+  const lastAttemptedKeyRef = useRef<string | null>(null);
 
   const resolveAndSaveAddress = useCallback(async (target: UserCoords) => {
+    const key = `${target.lat.toFixed(5)},${target.lng.toFixed(5)}`;
+    lastAttemptedKeyRef.current = key;
     setResolvingAddress(true);
     const resolved = await reverseGeocode(target.lat, target.lng);
     setResolvingAddress(false);
@@ -157,10 +195,12 @@ export function useUserLocation() {
     (next: UserCoords | null) => {
       setCoordsState(next);
       if (next) {
+        lastAttemptedKeyRef.current = null;
         setAddress(null);
         saveStoredLocation(next, null);
         void resolveAndSaveAddress(next);
       } else {
+        lastAttemptedKeyRef.current = null;
         setAddress(null);
         clearStoredLocation();
       }
@@ -170,9 +210,10 @@ export function useUserLocation() {
 
   // If coords were loaded from localStorage without a cached address, resolve it once
   useEffect(() => {
-    if (coords && !address && !resolvingAddress) {
-      void resolveAndSaveAddress(coords);
-    }
+    if (!coords || address || resolvingAddress) return;
+    const key = `${coords.lat.toFixed(5)},${coords.lng.toFixed(5)}`;
+    if (lastAttemptedKeyRef.current === key) return;
+    void resolveAndSaveAddress(coords);
   }, [coords, address, resolvingAddress, resolveAndSaveAddress]);
 
   const requestLocation = useCallback(

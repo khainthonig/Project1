@@ -384,4 +384,40 @@ ${caption}
   }
 );
 
+// POST /api/admin/resolve-map-link - Giải nén link rút gọn Google Maps (maps.app.goo.gl)
+router.post(
+  '/resolve-map-link',
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { url } = z.object({ url: z.string().url() }).parse(req.body);
+      const response = await fetch(url, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8000),
+      });
+      const finalUrl = response.url || url;
+      const html = await response.text().catch(() => '');
+      const combined = `${finalUrl}\n${html}`;
+
+      const match3d4d = combined.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+      const matchAt = combined.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+      const match = match3d4d || matchAt;
+
+      if (!match) {
+        res.status(400).json({
+          message: 'Không tìm thấy tọa độ trong link Google Maps này.',
+        });
+        return;
+      }
+
+      res.json({
+        latitude: Number(Number(match[1]).toFixed(6)),
+        longitude: Number(Number(match[2]).toFixed(6)),
+        resolvedUrl: finalUrl,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 export default router;

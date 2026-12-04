@@ -12,7 +12,7 @@ const HANOI_CENTER: [number, number] = [21.0285, 105.8542];
 
 const TILE_LAYERS = {
   street: {
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
     attribution:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   },
@@ -52,7 +52,7 @@ export function LocationPickerMap({
 
     tileLayerRef.current = L.tileLayer(TILE_LAYERS.street.url, {
       attribution: TILE_LAYERS.street.attribution,
-      maxZoom: 19,
+      maxZoom: 18,
     }).addTo(map);
 
     map.getContainer().style.cursor = 'crosshair';
@@ -78,7 +78,7 @@ export function LocationPickerMap({
     const cfg = TILE_LAYERS[mapStyle];
     tileLayerRef.current = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
-      maxZoom: 19,
+      maxZoom: 18,
     }).addTo(map);
   }, [mapStyle]);
 
@@ -113,7 +113,7 @@ export function LocationPickerMap({
   }, [latitude, longitude]);
 
   return (
-    <div className="relative">
+    <div className="relative isolate z-0">
       <div
         ref={containerRef}
         className="h-[260px] w-full overflow-hidden rounded-xl border border-stone-200 dark:border-stone-700"
