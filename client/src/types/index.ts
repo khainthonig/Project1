@@ -46,6 +46,7 @@ export interface Place {
   openTime?: string | null;
   closeTime?: string | null;
   images: string[];
+  menuImages: string[];
   sourceUrl?: string | null;
   distanceKm?: number | null;
   avgRating: number;

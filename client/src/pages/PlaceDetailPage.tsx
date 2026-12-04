@@ -31,10 +31,14 @@ export function PlaceDetailPage() {
   const [reviewError, setReviewError] = useState('');
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [menuLightboxIndex, setMenuLightboxIndex] = useState<number | null>(
+    null
+  );
 
   useEffect(() => {
     setActiveImageIndex(0);
     setLightboxOpen(false);
+    setMenuLightboxIndex(null);
   }, [slug]);
 
   const { data: place, isLoading, isError } = useQuery({
@@ -391,6 +395,91 @@ export function PlaceDetailPage() {
           </section>
         );
       })()}
+
+      {/* Menu Images */}
+      {place.menuImages && place.menuImages.length > 0 && (
+        <section className="mt-8">
+          <h2 className="mb-3 text-lg font-bold">
+            Menu quán ({place.menuImages.length} ảnh)
+          </h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            {place.menuImages.map((imgUrl, idx) => (
+              <button
+                key={`${imgUrl}-${idx}`}
+                type="button"
+                onClick={() => setMenuLightboxIndex(idx)}
+                className="group relative aspect-[3/4] overflow-hidden rounded-2xl border border-stone-200 bg-stone-100 shadow-xs transition hover:-translate-y-0.5 hover:shadow-md dark:border-stone-800 dark:bg-stone-900"
+              >
+                <img
+                  src={imgUrl}
+                  alt={`${place.name} menu ${idx + 1}`}
+                  loading="lazy"
+                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                />
+              </button>
+            ))}
+          </div>
+
+          {menuLightboxIndex !== null && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+              onClick={() => setMenuLightboxIndex(null)}
+            >
+              <button
+                type="button"
+                onClick={() => setMenuLightboxIndex(null)}
+                aria-label="Đóng xem menu"
+                className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+              >
+                <X className="h-5 w-5" />
+              </button>
+
+              {place.menuImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuLightboxIndex((prev) =>
+                        prev === null
+                          ? 0
+                          : (prev - 1 + place.menuImages.length) %
+                            place.menuImages.length
+                      );
+                    }}
+                    aria-label="Ảnh menu trước"
+                    className="absolute left-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                  >
+                    <ChevronLeft className="h-6 w-6" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuLightboxIndex((prev) =>
+                        prev === null
+                          ? 0
+                          : (prev + 1) % place.menuImages.length
+                      );
+                    }}
+                    aria-label="Ảnh menu tiếp theo"
+                    className="absolute right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                  >
+                    <ChevronRight className="h-6 w-6" />
+                  </button>
+                </>
+              )}
+
+              <img
+                src={place.menuImages[menuLightboxIndex]}
+                alt={`${place.name} menu ${menuLightboxIndex + 1}`}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
+              />
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Map */}
       {place.latitude != null && place.longitude != null && (

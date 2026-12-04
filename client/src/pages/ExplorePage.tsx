@@ -428,8 +428,8 @@ export function ExplorePage() {
         )}
       </div>
 
-      {/* Nearby Suggestion Banner / Section (shown when not already sorting main grid by nearest) */}
-      {sort !== 'nearest' && viewMode === 'grid' && (
+      {/* Nearby Suggestion Banner (chỉ hiện lời mời bật vị trí khi chưa có tọa độ) */}
+      {!userCoords && sort !== 'nearest' && viewMode === 'grid' && (
         <NearbyPlacesSection
           coords={userCoords}
           address={userAddress}

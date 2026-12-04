@@ -48,6 +48,7 @@ model Place {
   openTime    String?
   closeTime   String?
   images      String[]
+  menuImages  String[] @default([])
   sourceUrl   String?
   avgRating   Float    @default(0)
   reviewCount Int      @default(0)

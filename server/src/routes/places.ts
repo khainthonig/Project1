@@ -28,6 +28,7 @@ const placeBodySchema = z.object({
   openTime: z.string().trim().max(20).optional(),
   closeTime: z.string().trim().max(20).optional(),
   images: z.array(z.string().url()).default([]),
+  menuImages: z.array(z.string().url()).default([]),
   sourceUrl: z.string().trim().url().optional().or(z.literal('')),
   tagSlugs: z.array(z.string().trim()).optional(),
 });
@@ -535,9 +536,10 @@ router.delete(
       await prisma.place.delete({ where: { id } });
 
       // Dọn dẹp ảnh trên Cloudinary khi xóa địa điểm
-      if (existing.images.length > 0) {
+      const allImages = [...existing.images, ...existing.menuImages];
+      if (allImages.length > 0) {
         await Promise.allSettled(
-          existing.images.map((url) => deleteCloudinaryByUrl(url))
+          allImages.map((url) => deleteCloudinaryByUrl(url))
         );
       }
 
