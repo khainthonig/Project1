@@ -8,6 +8,7 @@ import {
   Clock,
   ExternalLink,
   Heart,
+  LocateFixed,
   MapPin,
   Maximize2,
   Navigation,
@@ -20,11 +21,13 @@ import { CATEGORY_LABELS } from '../types';
 import { formatPriceRange } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
 import { useAuth } from '../context/AuthContext';
+import { useUserLocation } from '../hooks/useUserLocation';
 
 export function PlaceDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const { coords, address, locating, requestLocation } = useUserLocation();
 
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
@@ -135,6 +138,13 @@ export function PlaceDetailPage() {
   const handleNextImage = () => {
     setActiveImageIndex((prev) => (prev + 1) % images.length);
   };
+
+  const destinationParam =
+    place.latitude != null && place.longitude != null
+      ? `${place.latitude},${place.longitude}`
+      : encodeURIComponent(`${place.name}, ${place.address}`);
+  const originParam = coords ? `&origin=${coords.lat},${coords.lng}` : '';
+  const googleMapsDirectionsUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${destinationParam}`;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -345,33 +355,52 @@ export function PlaceDetailPage() {
             </div>
           )}
 
-          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-stone-100 pt-4 dark:border-stone-800">
-            <a
-              href={
-                place.latitude != null && place.longitude != null
-                  ? `https://www.google.com/maps/dir/?api=1&destination=${place.latitude},${place.longitude}`
-                  : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-                      `${place.name}, ${place.address}`
-                    )}`
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
-            >
-              <Navigation className="h-4 w-4" />
-              Chỉ đường trên Google Maps
-            </a>
-
-            {place.sourceUrl && (
+          <div className="mt-5 space-y-2.5 border-t border-stone-100 pt-4 dark:border-stone-800">
+            <div className="flex flex-wrap items-center gap-3">
               <a
-                href={place.sourceUrl}
+                href={googleMapsDirectionsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-4 py-2 text-sm font-medium text-stone-700 transition hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
               >
-                <ExternalLink className="h-4 w-4 text-amber-600" />
-                Xem bài review gốc trên mạng xã hội
+                <Navigation className="h-4 w-4" />
+                Chỉ đường trên Google Maps
               </a>
+
+              <button
+                type="button"
+                onClick={() => requestLocation()}
+                disabled={locating}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 transition hover:border-amber-500 hover:text-amber-700 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+              >
+                <LocateFixed className="h-3.5 w-3.5 text-amber-600" />
+                {locating
+                  ? 'Đang lấy vị trí...'
+                  : coords
+                    ? 'Cập nhật vị trí xuất phát'
+                    : 'Lấy vị trí hiện tại làm điểm xuất phát'}
+              </button>
+
+              {place.sourceUrl && (
+                <a
+                  href={place.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-4 py-2 text-sm font-medium text-stone-700 transition hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                >
+                  <ExternalLink className="h-4 w-4 text-amber-600" />
+                  Xem bài review gốc trên mạng xã hội
+                </a>
+              )}
+            </div>
+
+            {coords && (
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Điểm xuất phát hiện tại:{' '}
+                <span className="font-medium text-stone-700 dark:text-stone-200">
+                  {address || `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`}
+                </span>
+              </p>
             )}
           </div>
         </div>
