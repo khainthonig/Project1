@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MapPin,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
   Shield,
@@ -12,6 +13,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import {
   adminApi,
@@ -23,6 +25,7 @@ import {
   type Category,
   CATEGORY_LABELS,
   HANOI_WARDS,
+  type Place,
   type Role,
 } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -37,6 +40,7 @@ export function AdminPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>('places');
 
   // State cho tab Địa điểm
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [category, setCategory] = useState<Category>('CAFE');
@@ -47,7 +51,9 @@ export function AdminPage() {
   const [priceMax, setPriceMax] = useState('80000');
   const [openTime, setOpenTime] = useState('07:30');
   const [closeTime, setCloseTime] = useState('22:30');
-  const [imageUrl, setImageUrl] = useState('');
+  const [images, setImages] = useState<string[]>([]);
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [removingImageUrl, setRemovingImageUrl] = useState<string | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
@@ -80,25 +86,71 @@ export function AdminPage() {
     enabled: isAdmin && activeTab === 'users',
   });
 
+  const resetPlaceForm = () => {
+    setEditingId(null);
+    setName('');
+    setSlug('');
+    setCategory('CAFE');
+    setDistrict(HANOI_WARDS[0]);
+    setAddress('');
+    setDescription('');
+    setPriceMin('35000');
+    setPriceMax('80000');
+    setOpenTime('07:30');
+    setCloseTime('22:30');
+    setImages([]);
+    setImageUrlInput('');
+    setSourceUrl('');
+    setLatitude('');
+    setLongitude('');
+    setRawCaption('');
+  };
+
   const createPlace = useMutation({
     mutationFn: placesApi.create,
     onSuccess: () => {
+      resetPlaceForm();
       setStatusMsg('Đã thêm địa điểm mới thành công!');
-      setName('');
-      setSlug('');
-      setAddress('');
-      setDescription('');
-      setImageUrl('');
-      setSourceUrl('');
-      setLatitude('');
-      setLongitude('');
-      setRawCaption('');
       queryClient.invalidateQueries({ queryKey: ['places'] });
     },
     onError: (err: Error) => {
       setStatusMsg(`Lỗi: ${err.message}`);
     },
   });
+
+  const updatePlace = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) =>
+      placesApi.update(id, payload),
+    onSuccess: () => {
+      resetPlaceForm();
+      setStatusMsg('Đã cập nhật địa điểm thành công!');
+      queryClient.invalidateQueries({ queryKey: ['places'] });
+    },
+    onError: (err: Error) => {
+      setStatusMsg(`Lỗi cập nhật: ${err.message}`);
+    },
+  });
+
+  const handleStartEdit = (place: Place) => {
+    setEditingId(place.id);
+    setName(place.name);
+    setSlug(place.slug);
+    setCategory(place.category);
+    setDistrict(place.district);
+    setAddress(place.address);
+    setDescription(place.description);
+    setPriceMin(place.priceMin != null ? String(place.priceMin) : '');
+    setPriceMax(place.priceMax != null ? String(place.priceMax) : '');
+    setOpenTime(place.openTime || '07:30');
+    setCloseTime(place.closeTime || '22:30');
+    setImages(place.images || []);
+    setImageUrlInput('');
+    setSourceUrl(place.sourceUrl || '');
+    setLatitude(place.latitude != null ? String(place.latitude) : '');
+    setLongitude(place.longitude != null ? String(place.longitude) : '');
+    setStatusMsg('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const deletePlace = useMutation({
     mutationFn: placesApi.remove,
@@ -157,47 +209,160 @@ export function AdminPage() {
   });
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
     setUploading(true);
     setStatusMsg('');
     try {
-      const res = await uploadApi.uploadImage(file);
-      setImageUrl(res.url);
-      setStatusMsg('Tải ảnh lên Cloudinary thành công!');
+      const uploadedUrls: string[] = [];
+      for (const file of Array.from(files)) {
+        const res = await uploadApi.uploadImage(file);
+        uploadedUrls.push(res.url);
+      }
+      setImages((prev) => [...prev, ...uploadedUrls]);
+      setStatusMsg(
+        `Đã tải ${uploadedUrls.length} ảnh lên Cloudinary thành công!`
+      );
     } catch (err) {
       setStatusMsg(
         err instanceof Error ? err.message : 'Lỗi tải ảnh lên Cloudinary.'
       );
     } finally {
       setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddImageUrl = () => {
+    const trimmed = imageUrlInput.trim();
+    if (!trimmed) return;
+    if (!images.includes(trimmed)) {
+      setImages((prev) => [...prev, trimmed]);
+    }
+    setImageUrlInput('');
+  };
+
+  const handleRemoveImage = async (urlToRemove: string) => {
+    setRemovingImageUrl(urlToRemove);
+    setStatusMsg('');
+    try {
+      if (urlToRemove.includes('res.cloudinary.com')) {
+        await uploadApi.deleteImage(urlToRemove);
+      }
+      const nextImages = images.filter((u) => u !== urlToRemove);
+      setImages(nextImages);
+
+      // Nếu đang sửa quán có sẵn, đồng bộ luôn mảng ảnh mới vào Database
+      if (editingId) {
+        await placesApi.update(editingId, { images: nextImages });
+        queryClient.invalidateQueries({ queryKey: ['places'] });
+      }
+      setStatusMsg('Đã xóa ảnh khỏi danh sách và Cloudinary.');
+    } catch (err) {
+      setStatusMsg(
+        err instanceof Error ? err.message : 'Không thể xóa ảnh trên Cloudinary.'
+      );
+    } finally {
+      setRemovingImageUrl(null);
     }
   };
 
   const handleGeocodeAddress = async () => {
-    const query = `${address || name}, ${district}, Hà Nội, Việt Nam`.trim();
-    if (!address && !name) {
+    const rawAddr = (address || name).trim();
+    if (!rawAddr) {
       setStatusMsg('Vui lòng nhập địa chỉ hoặc tên quán trước khi tìm tọa độ.');
       return;
     }
     setGeocoding(true);
     setStatusMsg('');
+
+    const hanoiBox = 'viewbox=105.28,21.39,106.03,20.56&bounded=1';
+    const normalizedAddr = rawAddr
+      .replace(/\bP\.\s*/gi, 'Phố ')
+      .replace(/,\s*(Việt Nam|Vietnam)\s*$/i, '')
+      .replace(/,\s*Hà Nội\s*$/i, '')
+      .trim();
+
+    const simplifiedStreet = normalizedAddr
+      .replace(/^(số\s*)?\d+[a-z0-9/-]*\s+/i, '')
+      .replace(/ngách\s*\d+[a-z0-9/-]*,?\s*/gi, '')
+      .replace(/ngõ\s*\d+[a-z0-9/-]*,?\s*/gi, '')
+      .trim();
+
+    const nominatimQueries = [
+      `${normalizedAddr}, Hà Nội`,
+      simplifiedStreet && simplifiedStreet !== normalizedAddr
+        ? `${simplifiedStreet}, Hà Nội`
+        : '',
+    ].filter(Boolean);
+
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
-          query
+      for (const q of nominatimQueries) {
+        const nomRes = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&limit=1&${hanoiBox}&q=${encodeURIComponent(
+            q
+          )}`
+        );
+        const nomList = (await nomRes.json()) as Array<{
+          lat: string;
+          lon: string;
+          display_name?: string;
+        }>;
+        if (nomList && nomList.length > 0) {
+          setLatitude(Number(nomList[0].lat).toFixed(6));
+          setLongitude(Number(nomList[0].lon).toFixed(6));
+          setStatusMsg(
+            `Đã nhảy tới: ${nomList[0].display_name || q} (bạn có thể click lại lên bản đồ để chỉnh chính xác từng mét).`
+          );
+          return;
+        }
+      }
+
+      // Dự phòng qua Photon (hỗ trợ tìm mờ tên đường tiếng Việt tốt hơn)
+      const photonRes = await fetch(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(
+          `${normalizedAddr}, Hà Nội`
+        )}&lat=21.0285&lon=105.8542&limit=1`
+      );
+      const photonData = (await photonRes.json()) as {
+        features?: Array<{
+          geometry?: { coordinates?: [number, number] };
+          properties?: { name?: string; street?: string };
+        }>;
+      };
+      const feat = photonData.features?.[0];
+      const coords = feat?.geometry?.coordinates;
+      if (coords) {
+        setLatitude(Number(coords[1]).toFixed(6));
+        setLongitude(Number(coords[0]).toFixed(6));
+        setStatusMsg(
+          `Đã nhảy tới vị trí gần đúng (${feat?.properties?.street || feat?.properties?.name || normalizedAddr}).`
+        );
+        return;
+      }
+
+      // Cuối cùng mới nhảy về tâm Phường / Xã
+      const wardRes = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&${hanoiBox}&q=${encodeURIComponent(
+          `${district}, Hà Nội`
         )}`
       );
-      const list = (await res.json()) as Array<{ lat: string; lon: string }>;
-      if (list && list.length > 0) {
-        setLatitude(Number(list[0].lat).toFixed(6));
-        setLongitude(Number(list[0].lon).toFixed(6));
-        setStatusMsg('Đã tìm thấy tọa độ từ địa chỉ!');
-      } else {
+      const wardList = (await wardRes.json()) as Array<{
+        lat: string;
+        lon: string;
+      }>;
+      if (wardList && wardList.length > 0) {
+        setLatitude(Number(wardList[0].lat).toFixed(6));
+        setLongitude(Number(wardList[0].lon).toFixed(6));
         setStatusMsg(
-          'Không tìm thấy tọa độ tự động. Bạn có thể nhập tay Vĩ độ / Kinh độ (lấy từ Google Maps).'
+          `Không tìm thấy số nhà cụ thể, đã nhảy về tâm ${district}. Bạn click lên bản đồ để ghim đúng chỗ nhé.`
         );
+        return;
       }
+
+      setStatusMsg(
+        'Không tìm thấy tọa độ tự động. Bạn có thể kéo bản đồ và click trực tiếp để ghim.'
+      );
     } catch {
       setStatusMsg('Lỗi kết nối dịch vụ tìm tọa độ.');
     } finally {
@@ -211,7 +376,7 @@ export function AdminPage() {
     const latNum = latitude.trim() ? Number(latitude) : undefined;
     const lngNum = longitude.trim() ? Number(longitude) : undefined;
 
-    createPlace.mutate({
+    const payload = {
       name,
       slug,
       category,
@@ -226,9 +391,15 @@ export function AdminPage() {
       priceMax: Number(priceMax) || 0,
       openTime,
       closeTime,
-      images: imageUrl ? [imageUrl] : [],
+      images,
       sourceUrl: sourceUrl.trim() || undefined,
-    });
+    };
+
+    if (editingId) {
+      updatePlace.mutate({ id: editingId, payload });
+    } else {
+      createPlace.mutate(payload);
+    }
   };
 
   if (!user || !isAdmin) {
@@ -331,10 +502,29 @@ export function AdminPage() {
             onSubmit={handleSubmit}
             className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 dark:border-stone-800 dark:bg-stone-900"
           >
-            <h2 className="flex items-center gap-2 text-lg font-bold">
-              <Plus className="h-5 w-5 text-amber-600" />
-              Thêm địa điểm mới
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                {editingId ? (
+                  <Pencil className="h-5 w-5 text-amber-600" />
+                ) : (
+                  <Plus className="h-5 w-5 text-amber-600" />
+                )}
+                {editingId ? 'Chỉnh sửa địa điểm' : 'Thêm địa điểm mới'}
+              </h2>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetPlaceForm();
+                    setStatusMsg('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Hủy sửa
+                </button>
+              )}
+            </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
@@ -518,22 +708,64 @@ export function AdminPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                Hình ảnh địa điểm
+                Hình ảnh địa điểm ({images.length} ảnh)
               </label>
-              <div className="flex flex-wrap items-center gap-3">
+
+              {/* Danh sách ảnh hiện có */}
+              {images.length > 0 && (
+                <div className="mb-3 grid grid-cols-3 gap-3 sm:grid-cols-5">
+                  {images.map((url, idx) => (
+                    <div
+                      key={`${url}-${idx}`}
+                      className="group relative aspect-square overflow-hidden rounded-xl border border-stone-200 bg-stone-100 dark:border-stone-700 dark:bg-stone-800"
+                    >
+                      <img
+                        src={url}
+                        alt={`Ảnh ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        disabled={removingImageUrl === url}
+                        onClick={() => handleRemoveImage(url)}
+                        title="Xóa ảnh này (xóa cả trên Cloudinary)"
+                        className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-rose-600 disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="url"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="URL ảnh (hoặc tải file lên Cloudinary)"
-                  className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
+                  value={imageUrlInput}
+                  onChange={(e) => setImageUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddImageUrl();
+                    }
+                  }}
+                  placeholder="Dán URL ảnh rồi bấm Thêm URL, hoặc chọn Upload ảnh"
+                  className="min-w-[220px] flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
                 />
+                <button
+                  type="button"
+                  onClick={handleAddImageUrl}
+                  className="rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm font-medium hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800"
+                >
+                  Thêm URL
+                </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-100 px-4 py-2.5 text-sm font-medium hover:bg-stone-200 dark:border-stone-700 dark:bg-stone-800">
                   <Upload className="h-4 w-4" />
                   {uploading ? 'Đang tải...' : 'Upload ảnh'}
                   <input
                     type="file"
                     accept="image/*"
+                    multiple
                     onChange={handleFileChange}
                     className="hidden"
                   />
@@ -560,13 +792,33 @@ export function AdminPage() {
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={createPlace.isPending}
-              className="rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
-            >
-              {createPlace.isPending ? 'Đang lưu...' : 'Tạo địa điểm'}
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={createPlace.isPending || updatePlace.isPending}
+                className="rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+              >
+                {editingId
+                  ? updatePlace.isPending
+                    ? 'Đang cập nhật...'
+                    : 'Lưu thay đổi'
+                  : createPlace.isPending
+                    ? 'Đang lưu...'
+                    : 'Tạo địa điểm'}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetPlaceForm();
+                    setStatusMsg('');
+                  }}
+                  className="rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
+                >
+                  Hủy
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
@@ -598,14 +850,24 @@ export function AdminPage() {
                         {place.address}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => deletePlace.mutate(place.id)}
-                      className="rounded-lg p-2 text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
-                      title="Xóa địa điểm"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleStartEdit(place)}
+                        className="rounded-lg p-2 text-stone-500 hover:bg-amber-50 hover:text-amber-600 dark:text-stone-400 dark:hover:bg-amber-950/40"
+                        title="Chỉnh sửa địa điểm"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deletePlace.mutate(place.id)}
+                        className="rounded-lg p-2 text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                        title="Xóa địa điểm"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}

@@ -130,6 +130,11 @@ export const uploadApi = {
       body: formData,
     });
   },
+  deleteImage: (url: string) =>
+    request<{ deleted: boolean; message: string }>('/upload', {
+      method: 'DELETE',
+      body: JSON.stringify({ url }),
+    }),
 };
 
 export const adminApi = {

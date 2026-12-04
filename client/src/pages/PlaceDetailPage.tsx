@@ -24,6 +24,7 @@ export function PlaceDetailPage() {
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [reviewError, setReviewError] = useState('');
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
 
   const { data: place, isLoading, isError } = useQuery({
     queryKey: ['place', slug],
@@ -104,6 +105,7 @@ export function PlaceDetailPage() {
   }
 
   const mainImage =
+    place.images[activeImageIdx] ||
     place.images[0] ||
     'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=1000&q=80';
 
@@ -126,6 +128,29 @@ export function PlaceDetailPage() {
             className="h-full w-full object-cover"
           />
         </div>
+
+        {place.images.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto border-b border-stone-100 bg-stone-50 p-3 dark:border-stone-800 dark:bg-stone-950">
+            {place.images.map((img, idx) => (
+              <button
+                key={`${img}-${idx}`}
+                type="button"
+                onClick={() => setActiveImageIdx(idx)}
+                className={`h-16 w-24 shrink-0 overflow-hidden rounded-lg border-2 transition ${
+                  idx === activeImageIdx
+                    ? 'border-amber-600'
+                    : 'border-transparent opacity-70 hover:opacity-100'
+                }`}
+              >
+                <img
+                  src={img}
+                  alt={`${place.name} ${idx + 1}`}
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="p-6 sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4">

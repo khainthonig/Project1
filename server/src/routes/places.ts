@@ -3,6 +3,7 @@ import { Category, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
+import { deleteCloudinaryByUrl } from './upload';
 
 const router = Router();
 
@@ -392,6 +393,14 @@ router.delete(
       }
 
       await prisma.place.delete({ where: { id } });
+
+      // Dọn dẹp ảnh trên Cloudinary khi xóa địa điểm
+      if (existing.images.length > 0) {
+        await Promise.allSettled(
+          existing.images.map((url) => deleteCloudinaryByUrl(url))
+        );
+      }
+
       res.json({ message: 'Đã xóa địa điểm thành công.' });
     } catch (err) {
       next(err);
