@@ -7,6 +7,7 @@ import reviewsRoutes from './routes/reviews';
 import favoritesRoutes from './routes/favorites';
 import uploadRoutes from './routes/upload';
 import adminRoutes from './routes/admin';
+import chatRoutes from './routes/chat';
 import { errorHandler } from './middlewares/errorHandler';
 
 const app = express();
@@ -45,6 +46,7 @@ app.use('/api', reviewsRoutes);
 app.use('/api/favorites', favoritesRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/chat', chatRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ message: 'Endpoint không tồn tại.' });

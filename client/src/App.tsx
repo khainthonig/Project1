@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
+import { ChatbotWidget } from './components/ChatbotWidget';
 import { HomePage } from './pages/HomePage';
 import { ExplorePage } from './pages/ExplorePage';
 import { PlaceDetailPage } from './pages/PlaceDetailPage';
@@ -37,6 +38,7 @@ export function App() {
               </Routes>
             </main>
             <Footer />
+            <ChatbotWidget />
           </div>
         </BrowserRouter>
       </AuthProvider>

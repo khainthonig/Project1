@@ -56,11 +56,13 @@ Truy cập web tại `http://localhost:5173`.
 
 ---
 
-## Tài khoản Admin mặc định (từ `prisma/seed.ts`)
-- **Email**: `Admin@gaptykhong.vn`
-- **Mật khẩu**: `Thekhai02!`
-
-*(Bạn có thể thay đổi bằng `ADMIN_EMAIL` và `ADMIN_PASSWORD` trong `server/.env` trước khi chạy `npm run prisma:seed`, hoặc đổi trực tiếp trong database).*
+## Tài khoản Admin (từ `prisma/seed.ts`)
+Để tạo tài khoản Admin, hãy cấu hình trong `server/.env` trước khi chạy `npm run prisma:seed`:
+```env
+ADMIN_EMAIL=your-admin@example.com
+ADMIN_PASSWORD=your-strong-password
+ADMIN_NAME="Admin Gặp tý không"
+```
 
 ---
 

@@ -4,27 +4,10 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
 import { deleteCloudinaryByUrl } from './upload';
+import { generateGeminiJson } from '../utils/gemini';
+import { haversineDistanceKm } from '../utils/geo';
 
 const router = Router();
-
-function haversineDistanceKm(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number
-): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 const placeBodySchema = z.object({
   name: z.string().trim().min(2).max(150),
@@ -248,6 +231,163 @@ router.get(
         tags,
         districts: districtRows.map((row) => row.district),
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const smartSearchSchema = z.object({
+  query: z.string().trim().min(1).max(300),
+});
+
+interface SmartSearchFilters {
+  q?: string | null;
+  category?: Category | null;
+  district?: string | null;
+  maxPrice?: number | null;
+  tag?: string | null;
+  sort?: 'popular' | 'rating' | 'newest' | 'price_asc' | 'nearest' | null;
+}
+
+interface SmartSearchResult {
+  filters: SmartSearchFilters;
+  summary: string;
+}
+
+function parseSmartSearchRuleBased(
+  query: string,
+  availableDistricts: string[]
+): SmartSearchResult {
+  const lower = query.toLowerCase();
+  let category: Category | null = null;
+  if (/(cà phê|ca phe|cafe|coffee|trà|tra)/i.test(lower)) {
+    category = 'CAFE';
+  } else if (/(ăn|an|bún|phở|pho|lẩu|lau|nướng|nuong|cơm|quán ăn)/i.test(lower)) {
+    category = 'FOOD';
+  } else if (/(chơi|choi|hẹn hò|hen ho|vui|chill|tổ hợp)/i.test(lower)) {
+    category = 'ENTERTAINMENT';
+  }
+
+  let district: string | null = null;
+  for (const d of availableDistricts) {
+    const shortName = d.replace(/^(Phường|Xã)\s+/i, '').toLowerCase();
+    if (shortName && lower.includes(shortName)) {
+      district = d;
+      break;
+    }
+  }
+
+  let maxPrice: number | null = null;
+  const priceMatch = lower.match(/(?:dưới|duoi|<|tầm|tam|khoảng|khoang)\s*(\d{2,3})\s*k/i);
+  if (priceMatch) {
+    maxPrice = Number(priceMatch[1]) * 1000;
+  }
+
+  const parts: string[] = [];
+  if (category) parts.push(category === 'CAFE' ? 'Cà phê' : category === 'FOOD' ? 'Ăn uống' : 'Vui chơi');
+  if (district) parts.push(district);
+  if (maxPrice) parts.push(`Dưới ${Math.round(maxPrice / 1000)}k`);
+
+  return {
+    filters: {
+      q: parts.length === 0 ? query : null,
+      category,
+      district,
+      maxPrice,
+      tag: null,
+      sort: /(gần|ngon|nổi tiếng)/i.test(lower) ? 'rating' : 'popular',
+    },
+    summary: parts.length > 0 ? parts.join(' · ') : `Tìm kiếm "${query}"`,
+  };
+}
+
+// POST /api/places/smart-search - Parse natural language into Explore filters
+router.post(
+  '/smart-search',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { query } = smartSearchSchema.parse(req.body);
+      const [tags, districtRows] = await Promise.all([
+        prisma.tag.findMany({ orderBy: { name: 'asc' } }),
+        prisma.place.findMany({
+          distinct: ['district'],
+          select: { district: true },
+          orderBy: { district: 'asc' },
+        }),
+      ]);
+
+      const availableDistricts = districtRows.map((d) => d.district);
+      const apiKey = process.env.GEMINI_API_KEY;
+
+      if (!apiKey) {
+        const fallback = parseSmartSearchRuleBased(query, availableDistricts);
+        res.json({ ...fallback, engine: 'rule-based' });
+        return;
+      }
+
+      const prompt = `Bạn là bộ phân tích tìm kiếm thông minh cho nền tảng khám phá địa điểm ăn uống, cà phê, vui chơi tại Hà Nội.
+Hãy phân tích câu tìm kiếm tự nhiên của người dùng thành bộ lọc chuẩn để áp dụng vào trang Khám phá.
+
+Danh sách Tag có sẵn (slug: name):
+${tags.map((t) => `- ${t.slug}: ${t.name}`).join('\n') || '(chưa có)'}
+
+Danh sách Phường/Xã có sẵn trong DB:
+${availableDistricts.join(', ') || 'Phường Hoàn Kiếm, Phường Tây Hồ, Phường Cầu Giấy, Phường Ba Đình, Phường Đống Đa'}
+
+Câu tìm kiếm của người dùng:
+"""
+${query}
+"""
+
+Trả về ĐÚNG 1 JSON object:
+{
+  "filters": {
+    "q": string | null (chỉ giữ từ khóa cốt lõi như tên món "bún chả", "phở", "chụp ảnh"; bỏ các từ nối như "quán", "ngon", "gần", "mở trưa", "ban ngày"; để null nếu đã thể hiện hết qua category/district/tag),
+    "category": "CAFE" | "FOOD" | "ENTERTAINMENT" | null,
+    "district": string | null (chọn ĐÚNG tên trong danh sách Phường/Xã có sẵn ở trên nếu khớp, VD "Hồ Tây" -> "Phường Tây Hồ", "Hoàn Kiếm" -> "Phường Hoàn Kiếm", nếu không có thì null),
+    "maxPrice": number | null (chỉ chọn 50000, 100000, 200000 hoặc số VND cụ thể nếu người dùng nhắc giá),
+    "tag": string | null (chọn 1 slug phù hợp nhất từ danh sách Tag ở trên nếu khớp nhu cầu, VD "chụp ảnh đẹp" -> tag sống ảo nếu có, "mở khuya" -> tag mở khuya nếu có; không chắc thì null),
+    "sort": "popular" | "rating" | "newest" | "price_asc" | "nearest" | null (chọn "rating" nếu hỏi "ngon", "đẹp", "tốt nhất"; "nearest" nếu hỏi "gần đây/gần tôi"; mặc định null)
+  },
+  "summary": string (tóm tắt ngắn gọn bằng tiếng Việt những gì đã hiểu, VD: "Ăn uống · Phường Hoàn Kiếm · từ khóa: bún chả")
+}`;
+
+      try {
+        const { data } = await generateGeminiJson<SmartSearchResult>(apiKey, prompt, 0.1);
+        const validDistrict =
+          data.filters?.district &&
+          availableDistricts.some(
+            (d) => d.toLowerCase() === data.filters.district!.toLowerCase()
+          )
+            ? availableDistricts.find(
+                (d) => d.toLowerCase() === data.filters.district!.toLowerCase()
+              )!
+            : null;
+        const validTag =
+          data.filters?.tag && tags.some((t) => t.slug === data.filters.tag)
+            ? data.filters.tag
+            : null;
+
+        res.json({
+          filters: {
+            q: data.filters?.q || null,
+            category: data.filters?.category || null,
+            district: validDistrict,
+            maxPrice:
+              typeof data.filters?.maxPrice === 'number' && data.filters.maxPrice > 0
+                ? data.filters.maxPrice
+                : null,
+            tag: validTag,
+            sort: data.filters?.sort || null,
+          },
+          summary: data.summary?.trim() || `Tìm thông minh: "${query}"`,
+          engine: 'gemini',
+        });
+      } catch {
+        const fallback = parseSmartSearchRuleBased(query, availableDistricts);
+        res.json({ ...fallback, engine: 'rule-based' });
+      }
     } catch (err) {
       next(err);
     }

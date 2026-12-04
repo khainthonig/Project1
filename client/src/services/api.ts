@@ -80,6 +80,22 @@ export const placesApi = {
   },
   getFilters: () =>
     request<{ tags: Tag[]; districts: string[] }>('/places/meta/filters'),
+  smartSearch: (query: string) =>
+    request<{
+      filters: {
+        q?: string | null;
+        category?: 'CAFE' | 'FOOD' | 'ENTERTAINMENT' | null;
+        district?: string | null;
+        maxPrice?: number | null;
+        tag?: string | null;
+        sort?: 'popular' | 'rating' | 'newest' | 'price_asc' | 'nearest' | null;
+      };
+      summary: string;
+      engine: 'gemini' | 'rule-based';
+    }>('/places/smart-search', {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    }),
   getBySlug: (slug: string) => request<Place>(`/places/${slug}`),
   create: (payload: Record<string, unknown>) =>
     request<Place>('/places', {
@@ -174,5 +190,27 @@ export const adminApi = {
     }>('/admin/parse-caption', {
       method: 'POST',
       body: JSON.stringify({ caption }),
+    }),
+};
+
+export interface ChatHistoryItem {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export const chatApi = {
+  send: (payload: {
+    message: string;
+    history?: ChatHistoryItem[];
+    userLat?: number;
+    userLng?: number;
+  }) =>
+    request<{
+      reply: string;
+      places: Place[];
+      engine: 'gemini' | 'rule-based';
+    }>('/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
