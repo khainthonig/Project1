@@ -31,6 +31,22 @@ export interface Review {
   };
 }
 
+export interface PlaceBranch {
+  id: string;
+  placeId: string;
+  name: string;
+  district: string;
+  address: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  phone?: string | null;
+  openTime?: string | null;
+  closeTime?: string | null;
+  openingSlots?: string | null;
+  sortOrder?: number;
+  distanceKm?: number | null;
+}
+
 export interface Place {
   id: string;
   name: string;
@@ -45,6 +61,8 @@ export interface Place {
   priceMax?: number | null;
   openTime?: string | null;
   closeTime?: string | null;
+  openingSlots?: string | null;
+  phone?: string | null;
   images: string[];
   menuImages: string[];
   sourceUrl?: string | null;
@@ -52,6 +70,7 @@ export interface Place {
   avgRating: number;
   reviewCount: number;
   createdAt?: string;
+  branches?: PlaceBranch[];
   tags: Tag[];
   reviews?: Review[];
 }
@@ -66,6 +85,7 @@ export interface PlacesQueryParams {
   lat?: number;
   lng?: number;
   radiusKm?: string;
+  openNow?: boolean | '';
   sort?: 'popular' | 'rating' | 'newest' | 'price_asc' | 'nearest';
   page?: number;
   limit?: number;

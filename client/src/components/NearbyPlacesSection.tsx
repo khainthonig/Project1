@@ -11,6 +11,7 @@ import {
 import { placesApi } from '../services/api';
 import { type UserCoords } from '../hooks/useUserLocation';
 import { PlaceCard } from './PlaceCard';
+import { PlaceCardSkeleton } from './PlaceCardSkeleton';
 
 interface NearbyPlacesSectionProps {
   coords: UserCoords | null;
@@ -165,10 +166,7 @@ export function NearbyPlacesSection({
       {isLoading && (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="h-72 animate-pulse rounded-2xl bg-stone-200 dark:bg-stone-800"
-            />
+            <PlaceCardSkeleton key={idx} />
           ))}
         </div>
       )}

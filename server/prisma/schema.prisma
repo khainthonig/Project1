@@ -45,22 +45,47 @@ model Place {
   longitude   Float?
   priceMin    Int?
   priceMax    Int?
-  openTime    String?
-  closeTime   String?
-  images      String[]
-  menuImages  String[] @default([])
-  sourceUrl   String?
-  avgRating   Float    @default(0)
-  reviewCount Int      @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  openTime     String?
+  closeTime    String?
+  openingSlots String?
+  phone        String?
+  images       String[]
+  menuImages   String[] @default([])
+  sourceUrl    String?
+  avgRating    Float    @default(0)
+  reviewCount  Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
+  branches  PlaceBranch[]
   tags      PlaceTag[]
   reviews   Review[]
   favorites Favorite[]
 
   @@index([category, district])
   @@index([avgRating])
+}
+
+model PlaceBranch {
+  id           String   @id @default(cuid())
+  placeId      String
+  name         String
+  district     String
+  address      String
+  latitude     Float?
+  longitude    Float?
+  phone        String?
+  openTime     String?
+  closeTime    String?
+  openingSlots String?
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  place Place @relation(fields: [placeId], references: [id], onDelete: Cascade)
+
+  @@index([placeId])
+  @@index([district])
 }
 
 model Tag {

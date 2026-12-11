@@ -6,8 +6,23 @@ import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
 import { deleteCloudinaryByUrl } from './upload';
 import { generateGeminiJson } from '../utils/gemini';
 import { haversineDistanceKm } from '../utils/geo';
+import { isPlaceOpenNow } from '../utils/openHours';
+import { aiLimiter } from '../middlewares/rateLimit';
 
 const router = Router();
+
+const branchSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().trim().min(1).max(120),
+  district: z.string().trim().min(2).max(80),
+  address: z.string().trim().min(5).max(300),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  phone: z.string().trim().max(30).optional().nullable(),
+  openTime: z.string().trim().max(20).optional().nullable(),
+  closeTime: z.string().trim().max(20).optional().nullable(),
+  openingSlots: z.string().trim().max(150).optional().nullable(),
+});
 
 const placeBodySchema = z.object({
   name: z.string().trim().min(2).max(150),
@@ -27,11 +42,70 @@ const placeBodySchema = z.object({
   priceMax: z.number().int().min(0).optional(),
   openTime: z.string().trim().max(20).optional(),
   closeTime: z.string().trim().max(20).optional(),
+  openingSlots: z.string().trim().max(150).optional(),
+  phone: z.string().trim().max(30).optional(),
   images: z.array(z.string().url()).default([]),
   menuImages: z.array(z.string().url()).default([]),
   sourceUrl: z.string().trim().url().optional().or(z.literal('')),
   tagSlugs: z.array(z.string().trim()).optional(),
+  branches: z.array(branchSchema).max(30).optional(),
 });
+
+function calcPointDistanceKm(
+  hasUserCoords: boolean,
+  userLat: number,
+  userLng: number,
+  lat?: number | null,
+  lng?: number | null
+): number | null {
+  if (!hasUserCoords || lat == null || lng == null) return null;
+  return Math.round(haversineDistanceKm(userLat, userLng, lat, lng) * 100) / 100;
+}
+
+function formatPlaceWithBranches<
+  T extends {
+    latitude: number | null;
+    longitude: number | null;
+    tags: Array<{ tag: unknown }>;
+    branches: Array<{
+      latitude: number | null;
+      longitude: number | null;
+    }>;
+  },
+>(place: T, hasUserCoords: boolean, userLat: number, userLng: number) {
+  const branches = place.branches.map((b) => ({
+    ...b,
+    distanceKm: calcPointDistanceKm(
+      hasUserCoords,
+      userLat,
+      userLng,
+      b.latitude,
+      b.longitude
+    ),
+  }));
+
+  const branchDistances = branches
+    .map((b) => b.distanceKm)
+    .filter((d): d is number => d !== null);
+
+  const distanceKm =
+    branchDistances.length > 0
+      ? Math.min(...branchDistances)
+      : calcPointDistanceKm(
+          hasUserCoords,
+          userLat,
+          userLng,
+          place.latitude,
+          place.longitude
+        );
+
+  return {
+    ...place,
+    branches,
+    distanceKm,
+    tags: place.tags.map((pt) => pt.tag),
+  };
+}
 
 // GET /api/places?q=&category=&district=&tag=&minPrice=&maxPrice=&sort=&page=&limit=
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
@@ -46,6 +120,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       lat,
       lng,
       radiusKm,
+      openNow,
       sort = 'popular',
       page = '1',
       limit = '12',
@@ -63,14 +138,29 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
     const where: Prisma.PlaceWhereInput = {};
 
+    const andConditions: Prisma.PlaceWhereInput[] = [];
+
     if (q && q.trim()) {
       const keyword = q.trim();
-      where.OR = [
-        { name: { contains: keyword, mode: 'insensitive' } },
-        { description: { contains: keyword, mode: 'insensitive' } },
-        { address: { contains: keyword, mode: 'insensitive' } },
-        { district: { contains: keyword, mode: 'insensitive' } },
-      ];
+      andConditions.push({
+        OR: [
+          { name: { contains: keyword, mode: 'insensitive' } },
+          { description: { contains: keyword, mode: 'insensitive' } },
+          { address: { contains: keyword, mode: 'insensitive' } },
+          { district: { contains: keyword, mode: 'insensitive' } },
+          {
+            branches: {
+              some: {
+                OR: [
+                  { name: { contains: keyword, mode: 'insensitive' } },
+                  { address: { contains: keyword, mode: 'insensitive' } },
+                  { district: { contains: keyword, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+        ],
+      });
     }
 
     if (category && Object.values(Category).includes(category as Category)) {
@@ -78,7 +168,21 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     }
 
     if (district && district.trim()) {
-      where.district = { equals: district.trim(), mode: 'insensitive' };
+      const dist = district.trim();
+      andConditions.push({
+        OR: [
+          { district: { equals: dist, mode: 'insensitive' } },
+          {
+            branches: {
+              some: { district: { equals: dist, mode: 'insensitive' } },
+            },
+          },
+        ],
+      });
+    }
+
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     if (tag && tag.trim()) {
@@ -109,7 +213,12 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       orderBy = [{ priceMin: 'asc' }];
     }
 
-    if (hasUserCoords && (sort === 'nearest' || !Number.isNaN(maxRadius))) {
+    const filterOpenNow = openNow === 'true';
+
+    if (
+      filterOpenNow ||
+      (hasUserCoords && (sort === 'nearest' || !Number.isNaN(maxRadius)))
+    ) {
       const allMatching = await prisma.place.findMany({
         where,
         orderBy,
@@ -117,35 +226,33 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
           tags: {
             include: { tag: true },
           },
+          branches: {
+            orderBy: { sortOrder: 'asc' },
+          },
         },
       });
 
-      let enriched = allMatching.map((place) => {
-        const distanceKm =
-          place.latitude != null && place.longitude != null
-            ? Math.round(
-                haversineDistanceKm(
-                  userLat,
-                  userLng,
-                  place.latitude,
-                  place.longitude
-                ) * 100
-              ) / 100
-            : null;
-        return {
-          ...place,
-          distanceKm,
-          tags: place.tags.map((pt) => pt.tag),
-        };
-      });
+      let enriched = allMatching.map((place) =>
+        formatPlaceWithBranches(place, hasUserCoords, userLat, userLng)
+      );
 
-      if (!Number.isNaN(maxRadius) && maxRadius > 0) {
+      if (filterOpenNow) {
+        enriched = enriched.filter((p) =>
+          p.branches.length > 0
+            ? p.branches.some((b) =>
+                isPlaceOpenNow(b.openTime, b.closeTime, b.openingSlots)
+              )
+            : isPlaceOpenNow(p.openTime, p.closeTime, p.openingSlots)
+        );
+      }
+
+      if (hasUserCoords && !Number.isNaN(maxRadius) && maxRadius > 0) {
         enriched = enriched.filter(
           (p) => p.distanceKm !== null && p.distanceKm <= maxRadius
         );
       }
 
-      if (sort === 'nearest') {
+      if (hasUserCoords && sort === 'nearest') {
         enriched.sort((a, b) => {
           if (a.distanceKm === null && b.distanceKm === null) return 0;
           if (a.distanceKm === null) return 1;
@@ -179,26 +286,17 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
           tags: {
             include: { tag: true },
           },
+          branches: {
+            orderBy: { sortOrder: 'asc' },
+          },
         },
       }),
       prisma.place.count({ where }),
     ]);
 
-    const formatted = items.map((place) => ({
-      ...place,
-      distanceKm:
-        hasUserCoords && place.latitude != null && place.longitude != null
-          ? Math.round(
-              haversineDistanceKm(
-                userLat,
-                userLng,
-                place.latitude,
-                place.longitude
-              ) * 100
-            ) / 100
-          : null,
-      tags: place.tags.map((pt) => pt.tag),
-    }));
+    const formatted = items.map((place) =>
+      formatPlaceWithBranches(place, hasUserCoords, userLat, userLng)
+    );
 
     res.json({
       items: formatted,
@@ -306,6 +404,7 @@ function parseSmartSearchRuleBased(
 // POST /api/places/smart-search - Parse natural language into Explore filters
 router.post(
   '/smart-search',
+  aiLimiter,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { query } = smartSearchSchema.parse(req.body);
@@ -403,6 +502,7 @@ router.get('/:slug', async (req: Request, res: Response, next: NextFunction) => 
       where: { slug },
       include: {
         tags: { include: { tag: true } },
+        branches: { orderBy: { sortOrder: 'asc' } },
         reviews: {
           orderBy: { createdAt: 'desc' },
           take: 30,
@@ -436,7 +536,7 @@ router.post(
   requireAdmin,
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const { tagSlugs, ...fields } = placeBodySchema.parse(req.body);
+      const { tagSlugs, branches, ...fields } = placeBodySchema.parse(req.body);
 
       const existing = await prisma.place.findUnique({
         where: { slug: fields.slug },
@@ -451,15 +551,58 @@ router.post(
           ? await prisma.tag.findMany({ where: { slug: { in: tagSlugs } } })
           : [];
 
+      const normalizedBranches =
+        branches && branches.length > 0
+          ? branches.map((b, idx) => ({
+              name: b.name,
+              district: b.district,
+              address: b.address,
+              latitude: b.latitude ?? null,
+              longitude: b.longitude ?? null,
+              phone: b.phone || null,
+              openTime: b.openTime || null,
+              closeTime: b.closeTime || null,
+              openingSlots: b.openingSlots || null,
+              sortOrder: idx,
+            }))
+          : [
+              {
+                name: 'Cơ sở chính',
+                district: fields.district,
+                address: fields.address,
+                latitude: fields.latitude ?? null,
+                longitude: fields.longitude ?? null,
+                phone: fields.phone || null,
+                openTime: fields.openTime || null,
+                closeTime: fields.closeTime || null,
+                openingSlots: fields.openingSlots || null,
+                sortOrder: 0,
+              },
+            ];
+
+      const primaryBranch = normalizedBranches[0];
+
       const created = await prisma.place.create({
         data: {
           ...fields,
+          district: primaryBranch.district,
+          address: primaryBranch.address,
+          latitude: primaryBranch.latitude,
+          longitude: primaryBranch.longitude,
+          phone: primaryBranch.phone,
+          openTime: primaryBranch.openTime,
+          closeTime: primaryBranch.closeTime,
+          openingSlots: primaryBranch.openingSlots,
           tags: {
             create: tags.map((tag) => ({ tagId: tag.id })),
+          },
+          branches: {
+            create: normalizedBranches,
           },
         },
         include: {
           tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
         },
       });
 
@@ -481,13 +624,18 @@ router.patch(
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = String(req.params.id);
-      const { tagSlugs, ...fields } = placeBodySchema.partial().parse(req.body);
+      const { tagSlugs, branches, ...fields } = placeBodySchema
+        .partial()
+        .parse(req.body);
 
       const existing = await prisma.place.findUnique({ where: { id } });
       if (!existing) {
         res.status(404).json({ message: 'Không tìm thấy địa điểm.' });
         return;
       }
+
+      const primaryBranch =
+        branches && branches.length > 0 ? branches[0] : undefined;
 
       const updated = await prisma.$transaction(async (tx) => {
         if (tagSlugs !== undefined) {
@@ -502,12 +650,60 @@ router.patch(
           }
         }
 
+        if (branches !== undefined) {
+          await tx.placeBranch.deleteMany({ where: { placeId: id } });
+          if (branches.length > 0) {
+            await tx.placeBranch.createMany({
+              data: branches.map((b, idx) => ({
+                placeId: id,
+                name: b.name,
+                district: b.district,
+                address: b.address,
+                latitude: b.latitude ?? null,
+                longitude: b.longitude ?? null,
+                phone: b.phone || null,
+                openTime: b.openTime || null,
+                closeTime: b.closeTime || null,
+                openingSlots: b.openingSlots || null,
+                sortOrder: idx,
+              })),
+            });
+          }
+        }
+
         return tx.place.update({
           where: { id },
-          data: fields,
-          include: { tags: { include: { tag: true } } },
+          data: {
+            ...fields,
+            ...(primaryBranch
+              ? {
+                  district: primaryBranch.district,
+                  address: primaryBranch.address,
+                  latitude: primaryBranch.latitude ?? null,
+                  longitude: primaryBranch.longitude ?? null,
+                  phone: primaryBranch.phone || null,
+                  openTime: primaryBranch.openTime || null,
+                  closeTime: primaryBranch.closeTime || null,
+                  openingSlots: primaryBranch.openingSlots || null,
+                }
+              : {}),
+          },
+          include: {
+            tags: { include: { tag: true } },
+            branches: { orderBy: { sortOrder: 'asc' } },
+          },
         });
       });
+
+      // Dọn dẹp các ảnh Cloudinary đã bị gỡ khỏi cả images và menuImages
+      const previousUrls = new Set([...existing.images, ...existing.menuImages]);
+      const nextUrls = new Set([...updated.images, ...updated.menuImages]);
+      const removedUrls = [...previousUrls].filter((url) => !nextUrls.has(url));
+      if (removedUrls.length > 0) {
+        await Promise.allSettled(
+          removedUrls.map((url) => deleteCloudinaryByUrl(url))
+        );
+      }
 
       res.json({
         ...updated,

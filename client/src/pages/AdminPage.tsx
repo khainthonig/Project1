@@ -2,6 +2,8 @@ import { type ChangeEvent, type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Download,
+  FileSpreadsheet,
   MapPin,
   MessageSquare,
   Pencil,
@@ -29,7 +31,13 @@ import {
   type Role,
 } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { LocationPickerMap } from '../components/LocationPickerMap';
+import {
+  downloadExcelTemplate,
+  parsePlacesExcelFile,
+  type ParsedExcelPlace,
+} from '../utils/excelPlaces';
 
 type AdminTab = 'places' | 'reviews' | 'users';
 type ImageGroup = 'space' | 'menu';
@@ -40,8 +48,39 @@ type DragImageState = {
   idOrUrl: string;
 };
 
+interface BranchDraft {
+  localId: string;
+  name: string;
+  district: string;
+  address: string;
+  latitude: string;
+  longitude: string;
+  phone: string;
+  openTime: string;
+  closeTime: string;
+  openingSlots: string;
+  coordInput: string;
+}
+
+function createEmptyBranch(index = 1): BranchDraft {
+  return {
+    localId: `br-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: index === 1 ? 'Cơ sở chính' : `Cơ sở ${index}`,
+    district: HANOI_WARDS[0],
+    address: '',
+    latitude: '',
+    longitude: '',
+    phone: '',
+    openTime: '07:30',
+    closeTime: '22:30',
+    openingSlots: '',
+    coordInput: '',
+  };
+}
+
 export function AdminPage() {
   const { user } = useAuth();
+  const toast = useToast();
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('places');
@@ -51,13 +90,13 @@ export function AdminPage() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [category, setCategory] = useState<Category>('CAFE');
-  const [district, setDistrict] = useState(HANOI_WARDS[0]);
-  const [address, setAddress] = useState('');
   const [description, setDescription] = useState('');
   const [priceMin, setPriceMin] = useState('35000');
   const [priceMax, setPriceMax] = useState('80000');
-  const [openTime, setOpenTime] = useState('07:30');
-  const [closeTime, setCloseTime] = useState('22:30');
+  const [branches, setBranches] = useState<BranchDraft[]>([
+    createEmptyBranch(1),
+  ]);
+  const [activeBranchIndex, setActiveBranchIndex] = useState(0);
   const [urlInputs, setUrlInputs] = useState<Record<ImageGroup, string>>({
     space: '',
     menu: '',
@@ -66,7 +105,6 @@ export function AdminPage() {
     space: [],
     menu: [],
   });
-  const [removingImageUrl, setRemovingImageUrl] = useState<string | null>(null);
   const [pendingFiles, setPendingFiles] = useState<
     Record<ImageGroup, PendingImageItem[]>
   >({
@@ -76,23 +114,55 @@ export function AdminPage() {
   const [dragState, setDragState] = useState<DragImageState | null>(null);
   const [dragOverGroup, setDragOverGroup] = useState<ImageGroup | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
-  const [latitude, setLatitude] = useState('');
-  const [longitude, setLongitude] = useState('');
-  const [coordInput, setCoordInput] = useState('');
   const [geocoding, setGeocoding] = useState(false);
   const [rawCaption, setRawCaption] = useState('');
   const [uploading, setUploading] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
+  const [excelPreview, setExcelPreview] = useState<ParsedExcelPlace[]>([]);
+  const [importingExcel, setImportingExcel] = useState(false);
 
-  // State tìm kiếm cho tab Bài viết & Tài khoản
+  const safeBranchIndex =
+    activeBranchIndex < branches.length ? activeBranchIndex : 0;
+  const activeBranch = branches[safeBranchIndex] || branches[0];
+
+  const updateBranch = (index: number, patch: Partial<BranchDraft>) => {
+    setBranches((prev) =>
+      prev.map((b, i) => (i === index ? { ...b, ...patch } : b))
+    );
+  };
+
+  const handleAddBranch = () => {
+    setBranches((prev) => {
+      const next = [...prev, createEmptyBranch(prev.length + 1)];
+      setActiveBranchIndex(next.length - 1);
+      return next;
+    });
+  };
+
+  const handleRemoveBranch = (index: number) => {
+    if (branches.length <= 1) return;
+    setBranches((prev) => prev.filter((_, i) => i !== index));
+    setActiveBranchIndex((prev) =>
+      prev >= index ? Math.max(0, prev - 1) : prev
+    );
+  };
+
+  // State tìm kiếm & phân trang cho tab Địa điểm, Bài viết & Tài khoản
+  const [placeSearch, setPlaceSearch] = useState('');
+  const [placePage, setPlacePage] = useState(1);
   const [reviewSearch, setReviewSearch] = useState('');
   const [userSearch, setUserSearch] = useState('');
 
   const isAdmin = user?.role === 'ADMIN';
 
-  const { data: placesData } = useQuery({
-    queryKey: ['places', 'admin'],
-    queryFn: () => placesApi.list({ limit: 50, sort: 'newest' }),
+  const { data: placesData, isLoading: loadingPlaces } = useQuery({
+    queryKey: ['places', 'admin', placeSearch, placePage],
+    queryFn: () =>
+      placesApi.list({
+        q: placeSearch.trim() || undefined,
+        page: placePage,
+        limit: 20,
+        sort: 'newest',
+      }),
     enabled: isAdmin && activeTab === 'places',
   });
 
@@ -113,13 +183,11 @@ export function AdminPage() {
     setName('');
     setSlug('');
     setCategory('CAFE');
-    setDistrict(HANOI_WARDS[0]);
-    setAddress('');
     setDescription('');
     setPriceMin('35000');
     setPriceMax('80000');
-    setOpenTime('07:30');
-    setCloseTime('22:30');
+    setBranches([createEmptyBranch(1)]);
+    setActiveBranchIndex(0);
     setSavedUrls({ space: [], menu: [] });
     setUrlInputs({ space: '', menu: '' });
     setPendingFiles((prev) => {
@@ -128,9 +196,6 @@ export function AdminPage() {
       return { space: [], menu: [] };
     });
     setSourceUrl('');
-    setLatitude('');
-    setLongitude('');
-    setCoordInput('');
     setRawCaption('');
   };
 
@@ -138,11 +203,11 @@ export function AdminPage() {
     mutationFn: placesApi.create,
     onSuccess: () => {
       resetPlaceForm();
-      setStatusMsg('Đã thêm địa điểm mới thành công!');
+      toast.success('Đã thêm địa điểm mới thành công!');
       queryClient.invalidateQueries({ queryKey: ['places'] });
     },
     onError: (err: Error) => {
-      setStatusMsg(`Lỗi: ${err.message}`);
+      toast.error(`Lỗi: ${err.message}`);
     },
   });
 
@@ -151,11 +216,11 @@ export function AdminPage() {
       placesApi.update(id, payload),
     onSuccess: () => {
       resetPlaceForm();
-      setStatusMsg('Đã cập nhật địa điểm thành công!');
+      toast.success('Đã cập nhật địa điểm thành công!');
       queryClient.invalidateQueries({ queryKey: ['places'] });
     },
     onError: (err: Error) => {
-      setStatusMsg(`Lỗi cập nhật: ${err.message}`);
+      toast.error(`Lỗi cập nhật: ${err.message}`);
     },
   });
 
@@ -164,13 +229,43 @@ export function AdminPage() {
     setName(place.name);
     setSlug(place.slug);
     setCategory(place.category);
-    setDistrict(place.district);
-    setAddress(place.address);
     setDescription(place.description);
     setPriceMin(place.priceMin != null ? String(place.priceMin) : '');
     setPriceMax(place.priceMax != null ? String(place.priceMax) : '');
-    setOpenTime(place.openTime || '07:30');
-    setCloseTime(place.closeTime || '22:30');
+    if (place.branches && place.branches.length > 0) {
+      setBranches(
+        place.branches.map((b, idx) => ({
+          localId: b.id || `br-${idx}`,
+          name: b.name || `Cơ sở ${idx + 1}`,
+          district: b.district || HANOI_WARDS[0],
+          address: b.address || '',
+          latitude: b.latitude != null ? String(b.latitude) : '',
+          longitude: b.longitude != null ? String(b.longitude) : '',
+          phone: b.phone || '',
+          openTime: b.openTime || '07:30',
+          closeTime: b.closeTime || '22:30',
+          openingSlots: b.openingSlots || '',
+          coordInput: '',
+        }))
+      );
+    } else {
+      setBranches([
+        {
+          localId: `br-main-${place.id}`,
+          name: 'Cơ sở chính',
+          district: place.district,
+          address: place.address,
+          latitude: place.latitude != null ? String(place.latitude) : '',
+          longitude: place.longitude != null ? String(place.longitude) : '',
+          phone: place.phone || '',
+          openTime: place.openTime || '07:30',
+          closeTime: place.closeTime || '22:30',
+          openingSlots: place.openingSlots || '',
+          coordInput: '',
+        },
+      ]);
+    }
+    setActiveBranchIndex(0);
     setSavedUrls({
       space: place.images || [],
       menu: place.menuImages || [],
@@ -182,9 +277,6 @@ export function AdminPage() {
       return { space: [], menu: [] };
     });
     setSourceUrl(place.sourceUrl || '');
-    setLatitude(place.latitude != null ? String(place.latitude) : '');
-    setLongitude(place.longitude != null ? String(place.longitude) : '');
-    setStatusMsg('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -192,6 +284,10 @@ export function AdminPage() {
     mutationFn: placesApi.remove,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['places'] });
+      toast.info('Đã xóa địa điểm.');
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi xóa địa điểm: ${err.message}`);
     },
   });
 
@@ -200,6 +296,10 @@ export function AdminPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'reviews'] });
       queryClient.invalidateQueries({ queryKey: ['places'] });
+      toast.info('Đã xóa bài viết đánh giá.');
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi xóa đánh giá: ${err.message}`);
     },
   });
 
@@ -208,6 +308,10 @@ export function AdminPage() {
       adminApi.updateUserRole(id, role),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      toast.success('Đã cập nhật quyền tài khoản.');
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi cập nhật quyền: ${err.message}`);
     },
   });
 
@@ -215,6 +319,10 @@ export function AdminPage() {
     mutationFn: adminApi.deleteUser,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      toast.info('Đã xóa tài khoản.');
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi xóa tài khoản: ${err.message}`);
     },
   });
 
@@ -225,24 +333,168 @@ export function AdminPage() {
       setName(p.name);
       setSlug(p.slug);
       setCategory(p.category);
-      setDistrict(p.district);
-      setAddress(p.address);
+      if (p.branches && p.branches.length > 0) {
+        setBranches(
+          p.branches.map((b, idx) => ({
+            localId: `br-parsed-${Date.now()}-${idx}`,
+            name: b.name || `Cơ sở ${idx + 1}`,
+            district: b.district || p.district,
+            address: b.address || p.address,
+            latitude: '',
+            longitude: '',
+            phone: b.phone || p.phone || '',
+            openTime: b.openTime || p.openTime,
+            closeTime: b.closeTime || p.closeTime,
+            openingSlots: b.openingSlots || p.openingSlots || '',
+            coordInput: '',
+          }))
+        );
+      } else {
+        updateBranch(0, {
+          district: p.district,
+          address: p.address,
+          openTime: p.openTime,
+          closeTime: p.closeTime,
+          openingSlots: p.openingSlots || '',
+          phone: p.phone || '',
+        });
+      }
+      setActiveBranchIndex(0);
       setPriceMin(String(p.priceMin));
       setPriceMax(String(p.priceMax));
-      setOpenTime(p.openTime);
-      setCloseTime(p.closeTime);
       setDescription(p.description);
       if (p.sourceUrl) setSourceUrl(p.sourceUrl);
-      setStatusMsg(
+      const branchNote =
+        p.branches && p.branches.length > 1
+          ? ` (đã tách ${p.branches.length} cơ sở)`
+          : '';
+      toast.success(
         res.engine === 'gemini'
-          ? 'Đã dùng Gemini AI bóc tách và điền sẵn thông tin!'
-          : 'Đã tự động bóc tách thông tin từ caption!'
+          ? `Đã dùng Gemini AI bóc tách và điền sẵn thông tin${branchNote}!`
+          : `Đã tự động bóc tách thông tin từ caption${branchNote}!`
       );
     },
     onError: (err: Error) => {
-      setStatusMsg(`Lỗi phân tích caption: ${err.message}`);
+      toast.error(`Lỗi phân tích caption: ${err.message}`);
     },
   });
+
+  const handleExcelFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const parsed = await parsePlacesExcelFile(file);
+      if (parsed.length === 0) {
+        toast.info('Không tìm thấy dòng địa điểm nào trong file.');
+        return;
+      }
+      setExcelPreview(parsed);
+      const validCount = parsed.filter((p) => p.errors.length === 0).length;
+      toast.success(
+        `Đã đọc ${parsed.length} địa điểm từ Excel (${validCount} hợp lệ). Hãy kiểm tra lại trước khi import.`
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Không đọc được file Excel.'
+      );
+    }
+  };
+
+  const handleLoadExcelRowToForm = (item: ParsedExcelPlace) => {
+    setEditingId(null);
+    setName(item.name);
+    setSlug(item.slug);
+    setCategory(item.category);
+    setDescription(item.description);
+    setPriceMin(String(item.priceMin));
+    setPriceMax(String(item.priceMax));
+    setSavedUrls({
+      space: item.images,
+      menu: item.menuImages,
+    });
+    setSourceUrl(item.sourceUrl || '');
+    setBranches(
+      item.branches.map((b, idx) => ({
+        localId: `br-xls-${Date.now()}-${idx}`,
+        name: b.name,
+        district: b.district || HANOI_WARDS[0],
+        address: b.address,
+        latitude: b.latitude != null ? String(b.latitude) : '',
+        longitude: b.longitude != null ? String(b.longitude) : '',
+        phone: b.phone || '',
+        openTime: b.openTime || '07:30',
+        closeTime: b.closeTime || '22:30',
+        openingSlots: b.openingSlots || '',
+        coordInput: '',
+      }))
+    );
+    setActiveBranchIndex(0);
+    toast.info(
+      `Đã đưa "${item.name}" vào form bên dưới để bạn chỉnh sửa/ghim ảnh.`
+    );
+  };
+
+  const handleImportValidExcel = async () => {
+    const validItems = excelPreview.filter((item) => item.errors.length === 0);
+    if (validItems.length === 0) {
+      toast.error('Không có dòng hợp lệ nào để import.');
+      return;
+    }
+
+    setImportingExcel(true);
+    let successCount = 0;
+    const remaining: ParsedExcelPlace[] = [];
+
+    for (const item of excelPreview) {
+      if (item.errors.length > 0) {
+        remaining.push(item);
+        continue;
+      }
+
+      const primary = item.branches[0];
+      try {
+        await placesApi.create({
+          name: item.name,
+          slug: item.slug,
+          category: item.category,
+          district: primary.district,
+          address: primary.address,
+          latitude: primary.latitude,
+          longitude: primary.longitude,
+          phone: primary.phone,
+          description: item.description,
+          priceMin: item.priceMin,
+          priceMax: item.priceMax,
+          openTime: primary.openTime,
+          closeTime: primary.closeTime,
+          openingSlots: primary.openingSlots,
+          branches: item.branches,
+          images: item.images,
+          menuImages: item.menuImages,
+          sourceUrl: item.sourceUrl,
+        });
+        successCount += 1;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Lỗi khi lưu lên server';
+        remaining.push({ ...item, errors: [msg] });
+      }
+    }
+
+    setImportingExcel(false);
+    setExcelPreview(remaining);
+    if (successCount > 0) {
+      queryClient.invalidateQueries({ queryKey: ['places'] });
+      toast.success(`Đã import thành công ${successCount} địa điểm!`);
+    }
+    if (remaining.length > 0) {
+      toast.info(
+        `Còn ${remaining.length} địa điểm chưa import do lỗi hoặc thiếu thông tin.`
+      );
+    }
+  };
 
   const addFilesToPending = (
     group: ImageGroup,
@@ -272,7 +524,7 @@ export function AdminPage() {
       [group]: [...prev[group], ...nextItems],
     }));
     const groupLabel = group === 'space' ? 'Ảnh không gian' : 'Ảnh menu';
-    setStatusMsg(
+    toast.info(
       `Đã ${sourceLabel} ${files.length} ảnh vào mục ${groupLabel} (sẽ tải lên Cloudinary khi bạn nhấn lưu).`
     );
   };
@@ -323,41 +575,16 @@ export function AdminPage() {
     setUrlInputs((prev) => ({ ...prev, [group]: '' }));
   };
 
-  const handleRemoveImageUrl = async (
-    group: ImageGroup,
-    urlToRemove: string
-  ) => {
-    setRemovingImageUrl(urlToRemove);
-    setStatusMsg('');
-    try {
-      if (urlToRemove.includes('res.cloudinary.com')) {
-        await uploadApi.deleteImage(urlToRemove);
-      }
-      const nextGroupUrls = savedUrls[group].filter(
-        (item) => item !== urlToRemove
-      );
-      setSavedUrls((prev) => ({
-        ...prev,
-        [group]: nextGroupUrls,
-      }));
-
-      if (editingId) {
-        await placesApi.update(
-          editingId,
-          group === 'space'
-            ? { images: nextGroupUrls }
-            : { menuImages: nextGroupUrls }
-        );
-        queryClient.invalidateQueries({ queryKey: ['places'] });
-      }
-      setStatusMsg('Đã xóa ảnh khỏi danh sách và Cloudinary.');
-    } catch (err) {
-      setStatusMsg(
-        err instanceof Error ? err.message : 'Không thể xóa ảnh trên Cloudinary.'
-      );
-    } finally {
-      setRemovingImageUrl(null);
-    }
+  const handleRemoveImageUrl = (group: ImageGroup, urlToRemove: string) => {
+    setSavedUrls((prev) => ({
+      ...prev,
+      [group]: prev[group].filter((item) => item !== urlToRemove),
+    }));
+    toast.info(
+      editingId
+        ? 'Đã gỡ ảnh khỏi danh sách (ảnh trên Cloudinary sẽ được dọn khi bạn bấm Lưu thay đổi).'
+        : 'Đã gỡ ảnh khỏi danh sách.'
+    );
   };
 
   const moveImageBetweenGroups = (
@@ -393,45 +620,67 @@ export function AdminPage() {
     }
 
     const toLabel = toGroup === 'space' ? 'Ảnh không gian' : 'Ảnh menu';
-    setStatusMsg(`Đã chuyển ảnh sang mục ${toLabel}.`);
+    toast.info(`Đã chuyển ảnh sang mục ${toLabel}.`);
   };
 
   const handleApplyCoordOrMapLink = async () => {
-    const text = coordInput.trim();
+    const branchIdx = safeBranchIndex;
+    const targetBranch = activeBranch;
+    const text = targetBranch.coordInput.trim();
     if (!text) return;
 
-    // 1. Dạng link Google Maps đầy đủ hoặc cặp tọa độ
-    const googleAtMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-    const google3d4dMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
-    const pairMatch = text.match(/(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)/);
-
-    const match = google3d4dMatch || googleAtMatch || pairMatch;
-    if (match) {
-      const lat = Number(match[1]);
-      const lng = Number(match[2]);
-      if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
-        setLatitude(lat.toFixed(6));
-        setLongitude(lng.toFixed(6));
-        setCoordInput('');
-        setStatusMsg(`Đã ghim đúng tọa độ (${lat.toFixed(5)}, ${lng.toFixed(5)})!`);
-        return;
-      }
-    }
-
-    // 2. Link rút gọn Google Maps (VD: https://maps.app.goo.gl/...)
+    // 1. Link Google Maps (rút gọn maps.app.goo.gl hoặc link đầy đủ google.com/maps/...)
     if (/^https?:\/\//i.test(text)) {
       setGeocoding(true);
-      setStatusMsg('');
       try {
         const res = await adminApi.resolveMapLink(text);
-        setLatitude(res.latitude.toFixed(6));
-        setLongitude(res.longitude.toFixed(6));
-        setCoordInput('');
-        setStatusMsg(
-          `Đã giải nén link Google Maps và ghim tọa độ (${res.latitude}, ${res.longitude})!`
+        const branchPatch: Partial<BranchDraft> = {
+          latitude: res.latitude.toFixed(6),
+          longitude: res.longitude.toFixed(6),
+          coordInput: '',
+        };
+
+        const filledParts: string[] = ['tọa độ'];
+        if (res.name && !name.trim()) {
+          setName(res.name);
+          filledParts.push('tên quán');
+        }
+        if (res.slug && !slug.trim()) {
+          setSlug(res.slug);
+        }
+        if (res.category && !name.trim()) {
+          setCategory(res.category);
+        }
+        if (res.address && !targetBranch.address.trim()) {
+          branchPatch.address = res.address;
+          filledParts.push('địa chỉ');
+        }
+        if (res.districtHint && !targetBranch.address.trim()) {
+          const norm = (s: string) =>
+            s
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/đ/g, 'd')
+              .toLowerCase();
+          const hintNorm = norm(res.districtHint).replace(
+            /^(phuong|xa|quan|huyen|thi xa)\s+/i,
+            ''
+          );
+          const matchedWard = HANOI_WARDS.find((w) =>
+            norm(w).includes(hintNorm)
+          );
+          if (matchedWard) {
+            branchPatch.district = matchedWard;
+            filledParts.push('phường/xã');
+          }
+        }
+
+        updateBranch(branchIdx, branchPatch);
+        toast.success(
+          `Đã lấy ${filledParts.join(', ')} cho ${targetBranch.name} (${res.latitude}, ${res.longitude})!`
         );
       } catch (err) {
-        setStatusMsg(
+        toast.error(
           err instanceof Error
             ? err.message
             : 'Không đọc được tọa độ từ link Google Maps này.'
@@ -442,20 +691,39 @@ export function AdminPage() {
       return;
     }
 
-    setStatusMsg(
+    // 2. Dạng cặp tọa độ trực tiếp (VD: 21.0235, 105.8271)
+    const pairMatch = text.match(/(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)/);
+    if (pairMatch) {
+      const lat = Number(pairMatch[1]);
+      const lng = Number(pairMatch[2]);
+      if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+        updateBranch(branchIdx, {
+          latitude: lat.toFixed(6),
+          longitude: lng.toFixed(6),
+          coordInput: '',
+        });
+        toast.success(
+          `Đã ghim đúng tọa độ (${lat.toFixed(5)}, ${lng.toFixed(5)})!`
+        );
+        return;
+      }
+    }
+
+    toast.error(
       'Không đọc được tọa độ. Hãy dán cặp số (VD: 21.0235, 105.8271) hoặc link Google Maps.'
     );
   };
 
   const handleGeocodeAddress = async () => {
-    const rawAddr = (address || name).trim();
+    const branchIdx = safeBranchIndex;
+    const targetBranch = activeBranch;
+    const rawAddr = (targetBranch.address || name).trim();
     if (!rawAddr) {
-      setStatusMsg('Vui lòng nhập địa chỉ hoặc tên quán trước khi tìm tọa độ.');
+      toast.info('Vui lòng nhập địa chỉ hoặc tên quán trước khi tìm tọa độ.');
       return;
     }
 
     setGeocoding(true);
-    setStatusMsg('');
 
     const hanoiBox = 'viewbox=105.28,21.39,106.03,20.56&bounded=1';
     const normalizedAddr = rawAddr
@@ -477,7 +745,9 @@ export function AdminPage() {
         : '',
     ].filter(Boolean);
 
-    const districtShort = district.replace(/^(Phường|Xã)\s+/i, '').trim();
+    const districtShort = targetBranch.district
+      .replace(/^(Phường|Xã)\s+/i, '')
+      .trim();
     const arcgisQueries = [
       `${normalizedAddr}, ${districtShort}, Hà Nội`,
       simplifiedStreet && simplifiedStreet !== normalizedAddr
@@ -516,10 +786,12 @@ export function AdminPage() {
                 Math.abs(best.location.x - 105.83333) < 0.0005);
 
             if (best?.location && (best.score ?? 0) >= 75 && !isGenericCity) {
-              setLatitude(Number(best.location.y).toFixed(6));
-              setLongitude(Number(best.location.x).toFixed(6));
-              setStatusMsg(
-                `Đã nhảy tới: ${best.address || q} (bạn có thể click lại lên bản đồ hoặc dán link Google Maps để chỉnh chính xác từng mét).`
+              updateBranch(branchIdx, {
+                latitude: Number(best.location.y).toFixed(6),
+                longitude: Number(best.location.x).toFixed(6),
+              });
+              toast.success(
+                `Đã nhảy tới: ${best.address || q} (có thể click lại bản đồ để chỉnh chính xác).`
               );
               return;
             }
@@ -546,9 +818,11 @@ export function AdminPage() {
           const feat = photonData.features?.[0];
           const coords = feat?.geometry?.coordinates;
           if (coords) {
-            setLatitude(Number(coords[1]).toFixed(6));
-            setLongitude(Number(coords[0]).toFixed(6));
-            setStatusMsg(
+            updateBranch(branchIdx, {
+              latitude: Number(coords[1]).toFixed(6),
+              longitude: Number(coords[0]).toFixed(6),
+            });
+            toast.success(
               `Đã nhảy tới vị trí gần đúng (${feat?.properties?.street || feat?.properties?.name || normalizedAddr}).`
             );
             return;
@@ -559,7 +833,7 @@ export function AdminPage() {
       }
 
       // 3. Dự phòng qua Nominatim
-      for (const q of [...nominatimQueries, `${district}, Hà Nội`]) {
+      for (const q of [...nominatimQueries, `${targetBranch.district}, Hà Nội`]) {
         try {
           const nomRes = await fetch(
             `https://nominatim.openstreetmap.org/search?format=json&limit=1&${hanoiBox}&q=${encodeURIComponent(
@@ -573,10 +847,12 @@ export function AdminPage() {
             display_name?: string;
           }>;
           if (nomList && nomList.length > 0) {
-            setLatitude(Number(nomList[0].lat).toFixed(6));
-            setLongitude(Number(nomList[0].lon).toFixed(6));
-            setStatusMsg(
-              `Đã nhảy tới: ${nomList[0].display_name || q} (bạn có thể click lại lên bản đồ để chỉnh chính xác từng mét).`
+            updateBranch(branchIdx, {
+              latitude: Number(nomList[0].lat).toFixed(6),
+              longitude: Number(nomList[0].lon).toFixed(6),
+            });
+            toast.success(
+              `Đã nhảy tới: ${nomList[0].display_name || q} (có thể click lại bản đồ để chỉnh chính xác).`
             );
             return;
           }
@@ -585,7 +861,7 @@ export function AdminPage() {
         }
       }
 
-      setStatusMsg(
+      toast.error(
         'Không tìm thấy tọa độ tự động. Bạn có thể kéo bản đồ và click trực tiếp để ghim.'
       );
     } finally {
@@ -595,9 +871,37 @@ export function AdminPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setStatusMsg('');
-    const latNum = latitude.trim() ? Number(latitude) : undefined;
-    const lngNum = longitude.trim() ? Number(longitude) : undefined;
+
+    const invalidBranchIdx = branches.findIndex(
+      (b) => !b.name.trim() || !b.district.trim() || b.address.trim().length < 5
+    );
+    if (invalidBranchIdx !== -1) {
+      setActiveBranchIndex(invalidBranchIdx);
+      toast.error(
+        `Vui lòng điền đầy đủ tên cơ sở, phường/xã và địa chỉ cho Cơ sở ${invalidBranchIdx + 1}.`
+      );
+      return;
+    }
+
+    const formattedBranches = branches.map((b) => {
+      const latNum = b.latitude.trim() ? Number(b.latitude) : undefined;
+      const lngNum = b.longitude.trim() ? Number(b.longitude) : undefined;
+      return {
+        name: b.name.trim(),
+        district: b.district.trim(),
+        address: b.address.trim(),
+        latitude:
+          latNum !== undefined && !Number.isNaN(latNum) ? latNum : undefined,
+        longitude:
+          lngNum !== undefined && !Number.isNaN(lngNum) ? lngNum : undefined,
+        phone: b.phone.trim() || undefined,
+        openTime: b.openTime.trim() || undefined,
+        closeTime: b.closeTime.trim() || undefined,
+        openingSlots: b.openingSlots.trim() || undefined,
+      };
+    });
+
+    const primaryBranch = formattedBranches[0];
 
     const finalSpaceImages = [...savedUrls.space];
     const spaceInputTrimmed = urlInputs.space.trim();
@@ -614,7 +918,7 @@ export function AdminPage() {
     const totalPending = pendingFiles.space.length + pendingFiles.menu.length;
     if (totalPending > 0) {
       setUploading(true);
-      setStatusMsg(`Đang tải ${totalPending} ảnh lên Cloudinary...`);
+      toast.info(`Đang tải ${totalPending} ảnh lên Cloudinary...`);
       try {
         const [uploadedSpace, uploadedMenu] = await Promise.all([
           Promise.all(
@@ -632,7 +936,7 @@ export function AdminPage() {
         });
       } catch (err) {
         setUploading(false);
-        setStatusMsg(
+        toast.error(
           err instanceof Error
             ? `Lỗi tải ảnh lên Cloudinary: ${err.message}`
             : 'Lỗi tải ảnh lên Cloudinary.'
@@ -646,17 +950,18 @@ export function AdminPage() {
       name,
       slug,
       category,
-      district,
-      address,
-      latitude:
-        latNum !== undefined && !Number.isNaN(latNum) ? latNum : undefined,
-      longitude:
-        lngNum !== undefined && !Number.isNaN(lngNum) ? lngNum : undefined,
+      district: primaryBranch.district,
+      address: primaryBranch.address,
+      latitude: primaryBranch.latitude,
+      longitude: primaryBranch.longitude,
+      phone: primaryBranch.phone,
       description,
       priceMin: Number(priceMin) || 0,
       priceMax: Number(priceMax) || 0,
-      openTime,
-      closeTime,
+      openTime: primaryBranch.openTime,
+      closeTime: primaryBranch.closeTime,
+      openingSlots: primaryBranch.openingSlots,
+      branches: formattedBranches,
       images: finalSpaceImages,
       menuImages: finalMenuImages,
       sourceUrl: sourceUrl.trim() || undefined,
@@ -765,6 +1070,147 @@ export function AdminPage() {
             </div>
           </div>
 
+          {/* Import từ Excel */}
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-stone-100">
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                  Import hàng loạt từ file Excel (.xlsx / .csv)
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                  Chọn file để xem trước và kiểm tra từng dòng trước khi lưu vào hệ thống.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={downloadExcelTemplate}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Tải file mẫu (.xlsx)
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700">
+                  <Upload className="h-3.5 w-3.5" />
+                  Chọn file Excel
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleExcelFileChange}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {excelPreview.length > 0 && (
+              <div className="mt-4 space-y-3 border-t border-stone-200 pt-4 dark:border-stone-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                    Xem trước: {excelPreview.length} quán (
+                    <span className="text-emerald-600">
+                      {excelPreview.filter((i) => i.errors.length === 0).length} hợp lệ
+                    </span>
+                    {excelPreview.some((i) => i.errors.length > 0) && (
+                      <>
+                        {' · '}
+                        <span className="text-rose-600">
+                          {excelPreview.filter((i) => i.errors.length > 0).length} cần sửa
+                        </span>
+                      </>
+                    )}
+                    )
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExcelPreview([])}
+                      className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300"
+                    >
+                      Đóng bảng
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        importingExcel ||
+                        excelPreview.every((i) => i.errors.length > 0)
+                      }
+                      onClick={handleImportValidExcel}
+                      className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      {importingExcel
+                        ? 'Đang import...'
+                        : `Import ${excelPreview.filter((i) => i.errors.length === 0).length} quán hợp lệ`}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-80 overflow-auto rounded-xl border border-stone-200 dark:border-stone-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Tên quán</th>
+                        <th className="px-3 py-2 font-semibold">Loại</th>
+                        <th className="px-3 py-2 font-semibold">Địa chỉ / Cơ sở</th>
+                        <th className="px-3 py-2 font-semibold">Trạng thái</th>
+                        <th className="px-3 py-2 text-right font-semibold">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                      {excelPreview.map((item) => (
+                        <tr
+                          key={item.key}
+                          className="hover:bg-stone-50 dark:hover:bg-stone-950/50"
+                        >
+                          <td className="px-3 py-2 font-medium text-stone-900 dark:text-stone-100">
+                            <div>{item.name || '(Chưa có tên)'}</div>
+                            <div className="text-[11px] text-stone-400">
+                              {item.slug}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            {CATEGORY_LABELS[item.category]}
+                          </td>
+                          <td className="px-3 py-2 text-stone-600 dark:text-stone-300">
+                            <div>
+                              {item.branches[0]?.district} · {item.branches[0]?.address}
+                            </div>
+                            {item.branches.length > 1 && (
+                              <span className="text-[11px] font-semibold text-amber-600">
+                                +{item.branches.length - 1} cơ sở khác
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            {item.errors.length === 0 ? (
+                              <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                Hợp lệ
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                                {item.errors.join('; ')}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadExcelRowToForm(item)}
+                              className="rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:text-stone-200"
+                            >
+                              Đưa vào form
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
           <form
             onSubmit={handleSubmit}
             className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 dark:border-stone-800 dark:bg-stone-900"
@@ -781,10 +1227,7 @@ export function AdminPage() {
               {editingId && (
                 <button
                   type="button"
-                  onClick={() => {
-                    resetPlaceForm();
-                    setStatusMsg('');
-                  }}
+                  onClick={() => resetPlaceForm()}
                   className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -841,40 +1284,6 @@ export function AdminPage() {
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                  Phường / Xã <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  list="hanoi-areas"
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                  placeholder="VD: Phường Hoàn Kiếm..."
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
-                />
-                <datalist id="hanoi-areas">
-                  {HANOI_WARDS.map((w) => (
-                    <option key={w} value={w} />
-                  ))}
-                </datalist>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                  Địa chỉ chi tiết <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="VD: 15 Hàng Tre, Phường Hoàn Kiếm, Hà Nội"
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
                   Giá thấp nhất (VND)
                 </label>
                 <input
@@ -899,85 +1308,248 @@ export function AdminPage() {
                 />
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                  Giờ mở cửa
-                </label>
-                <input
-                  type="time"
-                  value={openTime}
-                  onChange={(e) => setOpenTime(e.target.value)}
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                  Giờ đóng cửa
-                </label>
-                <input
-                  type="time"
-                  value={closeTime}
-                  onChange={(e) => setCloseTime(e.target.value)}
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-stone-600 dark:text-stone-400">
-                    Đánh dấu vị trí quán trên bản đồ{' '}
-                    {latitude && longitude && (
-                      <span className="ml-1 font-normal text-amber-600 dark:text-amber-400">
-                        ({latitude}, {longitude})
-                      </span>
-                    )}
-                  </label>
+              <div className="sm:col-span-2 rounded-2xl border border-stone-200 bg-stone-50/70 p-4 dark:border-stone-800 dark:bg-stone-950/40">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-stone-800 dark:text-stone-100">
+                      Các cơ sở ({branches.length})
+                    </h3>
+                    <p className="text-[11px] text-stone-500">
+                      Nếu quán có nhiều chi nhánh, bấm &quot;+ Thêm cơ sở&quot; để nhập địa chỉ, tọa độ, hotline và giờ mở riêng cho từng cơ sở.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={handleGeocodeAddress}
-                    disabled={geocoding}
-                    className="text-xs font-semibold text-amber-600 hover:underline disabled:opacity-50 dark:text-amber-400"
+                    onClick={handleAddBranch}
+                    className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
                   >
-                    {geocoding
-                      ? 'Đang tìm...'
-                      : 'Tự nhảy tới địa chỉ đang nhập'}
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm cơ sở
                   </button>
                 </div>
-                <LocationPickerMap
-                  latitude={latitude ? Number(latitude) : undefined}
-                  longitude={longitude ? Number(longitude) : undefined}
-                  onChange={(lat, lng) => {
-                    setLatitude(String(lat));
-                    setLongitude(String(lng));
-                  }}
-                />
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={coordInput}
-                    onChange={(e) => setCoordInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleApplyCoordOrMapLink();
+
+                <div className="mb-4 flex flex-wrap gap-2">
+                  {branches.map((b, idx) => (
+                    <div
+                      key={b.localId}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        idx === safeBranchIndex
+                          ? 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/50 dark:text-amber-200'
+                          : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveBranchIndex(idx)}
+                        className="text-left"
+                      >
+                        {b.name.trim() || `Cơ sở ${idx + 1}`}
+                      </button>
+                      {branches.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBranch(idx)}
+                          title="Xóa cơ sở này"
+                          className="ml-1 rounded-full p-0.5 text-stone-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Tên cơ sở <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={activeBranch.name}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, { name: e.target.value })
                       }
-                    }}
-                    placeholder="Hoặc dán tọa độ (21.0235, 105.8271) / link Google Maps để ghim chuẩn từng mét..."
-                    className="min-w-[220px] flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs outline-none dark:border-stone-700 dark:bg-stone-950"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleApplyCoordOrMapLink}
-                    className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
-                  >
-                    Áp dụng tọa độ
-                  </button>
+                      placeholder="VD: Cơ sở 1 - Nguyễn Ngọc Vũ"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Số hotline cơ sở
+                    </label>
+                    <input
+                      type="text"
+                      value={activeBranch.phone}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, { phone: e.target.value })
+                      }
+                      placeholder="VD: 0357 431 668"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Phường / Xã <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      list="hanoi-areas"
+                      value={activeBranch.district}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, {
+                          district: e.target.value,
+                        })
+                      }
+                      placeholder="VD: Phường Hoàn Kiếm..."
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                    <datalist id="hanoi-areas">
+                      {HANOI_WARDS.map((w) => (
+                        <option key={w} value={w} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Địa chỉ chi tiết <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={activeBranch.address}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, {
+                          address: e.target.value,
+                        })
+                      }
+                      placeholder="VD: 15 Hàng Tre, Phường Hoàn Kiếm, Hà Nội"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Giờ mở cửa (ca chính)
+                    </label>
+                    <input
+                      type="time"
+                      value={activeBranch.openTime}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, {
+                          openTime: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Giờ đóng cửa (ca chính)
+                    </label>
+                    <input
+                      type="time"
+                      value={activeBranch.closeTime}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, {
+                          closeTime: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      Nhiều khung giờ mở cửa trong ngày (không bắt buộc)
+                    </label>
+                    <input
+                      type="text"
+                      value={activeBranch.openingSlots}
+                      onChange={(e) =>
+                        updateBranch(safeBranchIndex, {
+                          openingSlots: e.target.value,
+                        })
+                      }
+                      placeholder="VD: 10:30-14:00, 17:30-22:30 (để trống nếu chỉ mở 1 khung giờ liên tục)"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-stone-600 dark:text-stone-400">
+                        Đánh dấu vị trí {activeBranch.name || `Cơ sở ${safeBranchIndex + 1}`} trên bản đồ{' '}
+                        {activeBranch.latitude && activeBranch.longitude && (
+                          <span className="ml-1 font-normal text-amber-600 dark:text-amber-400">
+                            ({activeBranch.latitude}, {activeBranch.longitude})
+                          </span>
+                        )}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleGeocodeAddress}
+                        disabled={geocoding}
+                        className="text-xs font-semibold text-amber-600 hover:underline disabled:opacity-50 dark:text-amber-400"
+                      >
+                        {geocoding
+                          ? 'Đang tìm...'
+                          : 'Tự nhảy tới địa chỉ đang nhập'}
+                      </button>
+                    </div>
+                    <LocationPickerMap
+                      key={activeBranch.localId}
+                      latitude={
+                        activeBranch.latitude
+                          ? Number(activeBranch.latitude)
+                          : undefined
+                      }
+                      longitude={
+                        activeBranch.longitude
+                          ? Number(activeBranch.longitude)
+                          : undefined
+                      }
+                      onChange={(lat, lng) => {
+                        updateBranch(safeBranchIndex, {
+                          latitude: String(lat),
+                          longitude: String(lng),
+                        });
+                      }}
+                    />
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={activeBranch.coordInput}
+                        onChange={(e) =>
+                          updateBranch(safeBranchIndex, {
+                            coordInput: e.target.value,
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyCoordOrMapLink();
+                          }
+                        }}
+                        placeholder="Dán tọa độ (21.0235, 105.8271) hoặc link Google Maps của cơ sở này..."
+                        className="min-w-[220px] flex-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs outline-none dark:border-stone-700 dark:bg-stone-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyCoordOrMapLink}
+                        className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
+                      >
+                        Áp dụng tọa độ
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <p className="mt-1 text-[11px] text-stone-500">
-                  Click thẳng lên bản đồ hoặc dán tọa độ từ Google Maps để ghim
-                  chính xác vị trí quán.
-                </p>
               </div>
             </div>
 
@@ -1191,10 +1763,9 @@ export function AdminPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={removingImageUrl === url}
                             onClick={() => handleRemoveImageUrl(group, url)}
-                            title="Xóa ảnh này (xóa cả trên Cloudinary)"
-                            className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600 disabled:opacity-50"
+                            title="Gỡ ảnh này (sẽ xóa trên Cloudinary khi bấm Lưu)"
+                            className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600"
                           >
                             ×
                           </button>
@@ -1219,12 +1790,6 @@ export function AdminPage() {
               />
             </div>
 
-            {statusMsg && (
-              <p className="text-sm font-medium text-amber-600 dark:text-amber-400">
-                {statusMsg}
-              </p>
-            )}
-
             <div className="flex items-center gap-3">
               <button
                 type="submit"
@@ -1244,10 +1809,7 @@ export function AdminPage() {
               {editingId && (
                 <button
                   type="button"
-                  onClick={() => {
-                    resetPlaceForm();
-                    setStatusMsg('');
-                  }}
+                  onClick={() => resetPlaceForm()}
                   className="rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
                 >
                   Hủy
@@ -1256,6 +1818,20 @@ export function AdminPage() {
             </div>
           </form>
 
+          <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 dark:border-stone-800 dark:bg-stone-900">
+            <Search className="h-4 w-4 text-stone-400" />
+            <input
+              type="text"
+              value={placeSearch}
+              onChange={(e) => {
+                setPlaceSearch(e.target.value);
+                setPlacePage(1);
+              }}
+              placeholder="Tìm địa điểm theo tên, địa chỉ hoặc phường..."
+              className="w-full bg-transparent text-sm outline-none"
+            />
+          </div>
+
           <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
             <div className="border-b border-stone-200 px-6 py-4 dark:border-stone-800">
               <h2 className="font-bold">
@@ -1263,9 +1839,27 @@ export function AdminPage() {
               </h2>
             </div>
             <div className="divide-y divide-stone-100 dark:divide-stone-800">
-              {placesData?.items.length === 0 ? (
+              {loadingPlaces ? (
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div className="w-2/3 space-y-2">
+                      <div className="h-4 w-1/2 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                      <div className="h-3 w-3/4 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="h-8 w-8 animate-pulse rounded-lg bg-stone-200 dark:bg-stone-800" />
+                      <div className="h-8 w-8 animate-pulse rounded-lg bg-stone-200 dark:bg-stone-800" />
+                    </div>
+                  </div>
+                ))
+              ) : placesData?.items.length === 0 ? (
                 <p className="px-6 py-8 text-center text-sm text-stone-500">
-                  Chưa có địa điểm nào. Hãy thêm địa điểm đầu tiên ở form trên.
+                  {placeSearch.trim()
+                    ? 'Không tìm thấy địa điểm nào khớp từ khóa.'
+                    : 'Chưa có địa điểm nào. Hãy thêm địa điểm đầu tiên ở form trên.'}
                 </p>
               ) : (
                 placesData?.items.map((place) => (
@@ -1307,6 +1901,32 @@ export function AdminPage() {
                 ))
               )}
             </div>
+            {placesData && placesData.pagination.totalPages > 1 && (
+              <div className="flex items-center justify-between border-t border-stone-200 px-6 py-3 text-xs dark:border-stone-800">
+                <span className="text-stone-500">
+                  Trang {placesData.pagination.page} /{' '}
+                  {placesData.pagination.totalPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={placePage <= 1}
+                    onClick={() => setPlacePage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-stone-200 px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+                  >
+                    Trước
+                  </button>
+                  <button
+                    type="button"
+                    disabled={placePage >= placesData.pagination.totalPages}
+                    onClick={() => setPlacePage((p) => p + 1)}
+                    className="rounded-lg border border-stone-200 px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+                  >
+                    Sau
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1333,9 +1953,13 @@ export function AdminPage() {
             </div>
             <div className="divide-y divide-stone-100 dark:divide-stone-800">
               {loadingReviews ? (
-                <p className="px-6 py-8 text-center text-sm text-stone-500">
-                  Đang tải danh sách bài viết...
-                </p>
+                Array.from({ length: 4 }).map((_, idx) => (
+                  <div key={idx} className="space-y-2 px-6 py-4">
+                    <div className="h-4 w-1/2 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                    <div className="h-3.5 w-4/5 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                    <div className="h-3 w-28 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                  </div>
+                ))
               ) : reviewsData?.items.length === 0 ? (
                 <p className="px-6 py-8 text-center text-sm text-stone-500">
                   Chưa có bài viết đánh giá nào.
@@ -1409,9 +2033,18 @@ export function AdminPage() {
             </div>
             <div className="divide-y divide-stone-100 dark:divide-stone-800">
               {loadingUsers ? (
-                <p className="px-6 py-8 text-center text-sm text-stone-500">
-                  Đang tải danh sách tài khoản...
-                </p>
+                Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-4 px-6 py-4"
+                  >
+                    <div className="w-1/2 space-y-2">
+                      <div className="h-4 w-1/2 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                      <div className="h-3 w-2/3 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                    </div>
+                    <div className="h-8 w-24 animate-pulse rounded-lg bg-stone-200 dark:bg-stone-800" />
+                  </div>
+                ))
               ) : usersData?.items.length === 0 ? (
                 <p className="px-6 py-8 text-center text-sm text-stone-500">
                   Không tìm thấy tài khoản nào.

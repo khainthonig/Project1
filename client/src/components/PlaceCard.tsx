@@ -1,6 +1,10 @@
 import { Link } from 'react-router-dom';
 import { Clock, Heart, MapPin, Star } from 'lucide-react';
 import { CATEGORY_LABELS, type Place } from '../types';
+import {
+  formatOpeningHoursDisplay,
+  getPlaceBestOpenStatus,
+} from '../utils/openHours';
 
 interface PlaceCardProps {
   place: Place;
@@ -26,6 +30,13 @@ export function PlaceCard({
   const coverImage =
     place.images[0] ||
     'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=900&q=80';
+  const openStatus = getPlaceBestOpenStatus(place);
+  const branchCount = place.branches?.length ?? 0;
+  const hoursText = formatOpeningHoursDisplay(
+    place.openTime,
+    place.closeTime,
+    place.openingSlots
+  );
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-xs transition duration-200 hover:-translate-y-1 hover:shadow-md dark:border-stone-800 dark:bg-stone-900">
@@ -40,6 +51,7 @@ export function PlaceCard({
         </Link>
         <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-semibold text-stone-800 backdrop-blur-xs dark:bg-stone-950/80 dark:text-stone-100">
           {CATEGORY_LABELS[place.category]}
+          {branchCount > 1 ? ` · ${branchCount} cơ sở` : ''}
         </span>
 
         {place.distanceKm != null && (
@@ -93,11 +105,20 @@ export function PlaceCard({
               {place.district} · {formatPriceRange(place.priceMin, place.priceMax)}
             </span>
           </p>
-          {(place.openTime || place.closeTime) && (
-            <p className="flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              {place.openTime || '?'} - {place.closeTime || '?'}
-            </p>
+          {hoursText && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <p className="flex items-center gap-1.5 truncate">
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{hoursText}</span>
+              </p>
+              {openStatus && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${openStatus.badgeClass}`}
+                >
+                  {openStatus.label}
+                </span>
+              )}
+            </div>
           )}
         </div>
 

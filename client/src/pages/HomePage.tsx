@@ -12,6 +12,7 @@ import {
 import { placesApi } from '../services/api';
 import { HANOI_WARDS } from '../types';
 import { PlaceCard } from '../components/PlaceCard';
+import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
 import { useUserLocation } from '../hooks/useUserLocation';
 
@@ -267,10 +268,7 @@ export function HomePage() {
         {isLoading && (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 4 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-72 animate-pulse rounded-2xl bg-stone-200 dark:bg-stone-800"
-              />
+              <PlaceCardSkeleton key={idx} />
             ))}
           </div>
         )}

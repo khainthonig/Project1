@@ -7,6 +7,8 @@ interface MapViewProps {
   places: Place[];
   heightClass?: string;
   onUserLocationChange?: (coords: { lat: number; lng: number } | null) => void;
+  selectedBranchId?: string;
+  onSelectBranch?: (branchId: string) => void;
 }
 
 const HANOI_CENTER: [number, number] = [21.0285, 105.8542];
@@ -28,6 +30,8 @@ export function MapView({
   places,
   heightClass = 'h-[480px]',
   onUserLocationChange,
+  selectedBranchId,
+  onSelectBranch,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -92,6 +96,57 @@ export function MapView({
     const coords: [number, number][] = [];
 
     places.forEach((place) => {
+      const branchesWithCoords = (place.branches || []).filter(
+        (b) => b.latitude != null && b.longitude != null
+      );
+
+      if (branchesWithCoords.length > 0) {
+        branchesWithCoords.forEach((branch) => {
+          const lat = branch.latitude!;
+          const lng = branch.longitude!;
+          const isSelected = Boolean(
+            selectedBranchId && branch.id === selectedBranchId
+          );
+          coords.push([lat, lng]);
+
+          const marker = L.circleMarker([lat, lng], {
+            radius: isSelected ? 11 : 9,
+            fillColor: isSelected ? '#b45309' : '#d97706',
+            color: '#ffffff',
+            weight: isSelected ? 3 : 2.5,
+            opacity: 1,
+            fillOpacity: 0.95,
+          });
+
+          const showBranchLabel =
+            branchesWithCoords.length > 1 || branch.name !== 'Cơ sở chính';
+          const branchLine = showBranchLabel
+            ? `<div style="font-size:12px;color:#b45309;font-weight:600;margin-top:2px">${branch.name}</div>`
+            : '';
+          const linkHtml = onSelectBranch
+            ? ''
+            : `<a href="/places/${place.slug}?branch=${encodeURIComponent(
+                branch.id
+              )}" style="color:#d97706;font-size:12px;font-weight:600">Xem chi tiết &rarr;</a>`;
+
+          marker.bindPopup(
+            `<div style="min-width:180px">
+              <strong>${place.name}</strong>
+              ${branchLine}
+              <div style="color:#666;font-size:12px;margin-top:2px">${CATEGORY_LABELS[place.category]} · ${branch.district}</div>
+              <div style="color:#555;font-size:11px;margin:2px 0 4px">${branch.address}</div>
+              ${linkHtml}
+            </div>`
+          );
+
+          if (onSelectBranch) {
+            marker.on('click', () => onSelectBranch(branch.id));
+          }
+          marker.addTo(markersLayer);
+        });
+        return;
+      }
+
       if (place.latitude != null && place.longitude != null) {
         coords.push([place.latitude, place.longitude]);
         const marker = L.circleMarker([place.latitude, place.longitude], {
@@ -127,7 +182,7 @@ export function MapView({
     return () => {
       markersLayer.remove();
     };
-  }, [places, tracking]);
+  }, [places, tracking, selectedBranchId, onSelectBranch]);
 
   const renderUserLocation = (
     latitude: number,

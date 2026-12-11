@@ -1,10 +1,11 @@
 import { type FormEvent, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutGrid, LocateFixed, Map as MapIcon, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { Clock, LayoutGrid, LocateFixed, Map as MapIcon, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { favoritesApi, placesApi } from '../services/api';
 import { type Category, CATEGORY_LABELS, HANOI_WARDS } from '../types';
 import { PlaceCard } from '../components/PlaceCard';
+import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { MapView } from '../components/MapView';
 import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
 import { useAuth } from '../context/AuthContext';
@@ -34,6 +35,7 @@ export function ExplorePage() {
   const tag = searchParams.get('tag') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
   const radiusKm = searchParams.get('radiusKm') || '';
+  const openNow = searchParams.get('openNow') === 'true';
   const aiSummary = searchParams.get('aiSummary') || '';
   const sort =
     (searchParams.get('sort') as
@@ -101,6 +103,7 @@ export function ExplorePage() {
       tag,
       maxPrice,
       radiusKm,
+      openNow,
       userCoords?.lat,
       userCoords?.lng,
       sort,
@@ -114,6 +117,7 @@ export function ExplorePage() {
         tag,
         maxPrice,
         radiusKm: userCoords ? radiusKm : undefined,
+        openNow: openNow ? true : undefined,
         lat: userCoords?.lat,
         lng: userCoords?.lng,
         sort,
@@ -392,40 +396,55 @@ export function ExplorePage() {
           </p>
         )}
 
-        {/* Tags */}
-        {filtersMeta?.tags && filtersMeta.tags.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-stone-500">
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Nhu cầu:
-            </span>
-            <button
-              type="button"
-              onClick={() => updateParam('tag', '')}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                !tag
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
-              }`}
-            >
-              Tất cả
-            </button>
-            {filtersMeta.tags.map((t) => (
+        {/* Quick status & Tags */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
+          <button
+            type="button"
+            onClick={() => updateParam('openNow', openNow ? '' : 'true')}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+              openNow
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50'
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            Đang mở cửa
+          </button>
+
+          {filtersMeta?.tags && filtersMeta.tags.length > 0 && (
+            <>
+              <span className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-stone-500">
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Nhu cầu:
+              </span>
               <button
-                key={t.id}
                 type="button"
-                onClick={() => updateParam('tag', tag === t.slug ? '' : t.slug)}
+                onClick={() => updateParam('tag', '')}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  tag === t.slug
+                  !tag
                     ? 'bg-amber-600 text-white'
                     : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
                 }`}
               >
-                #{t.name}
+                Tất cả
               </button>
-            ))}
-          </div>
-        )}
+              {filtersMeta.tags.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => updateParam('tag', tag === t.slug ? '' : t.slug)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                    tag === t.slug
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
+                  }`}
+                >
+                  #{t.name}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Nearby Suggestion Banner (chỉ hiện lời mời bật vị trí khi chưa có tọa độ) */}
@@ -453,10 +472,7 @@ export function ExplorePage() {
       {isLoading && (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-72 animate-pulse rounded-2xl bg-stone-200 dark:bg-stone-800"
-            />
+            <PlaceCardSkeleton key={i} />
           ))}
         </div>
       )}

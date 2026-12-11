@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Banknote,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -12,6 +13,8 @@ import {
   MapPin,
   Maximize2,
   Navigation,
+  Phone,
+  Share2,
   Star,
   Trash2,
   X,
@@ -21,13 +24,23 @@ import { CATEGORY_LABELS } from '../types';
 import { formatPriceRange } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { useUserLocation } from '../hooks/useUserLocation';
+import {
+  formatOpeningHoursDisplay,
+  getPlaceOpenStatus,
+} from '../utils/openHours';
 
 export function PlaceDetailPage() {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  const toast = useToast();
   const queryClient = useQueryClient();
   const { coords, address, locating, requestLocation } = useUserLocation();
+
+  const branchParam = searchParams.get('branch') || '';
+  const [selectedBranchId, setSelectedBranchId] = useState(branchParam);
 
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
@@ -62,8 +75,16 @@ export function PlaceDetailPage() {
 
   const toggleFav = useMutation({
     mutationFn: () => favoritesApi.toggle(place!.id),
-    onSuccess: () => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['favorites'] });
+      toast.success(
+        res.favorited
+          ? 'Đã thêm vào danh sách yêu thích.'
+          : 'Đã bỏ khỏi danh sách yêu thích.'
+      );
+    },
+    onError: (err: Error) => {
+      toast.error(err.message);
     },
   });
 
@@ -78,9 +99,11 @@ export function PlaceDetailPage() {
       setRating(5);
       setReviewError('');
       queryClient.invalidateQueries({ queryKey: ['place', slug] });
+      toast.success('Đã đăng đánh giá của bạn!');
     },
     onError: (err: Error) => {
       setReviewError(err.message);
+      toast.error(err.message);
     },
   });
 
@@ -88,6 +111,10 @@ export function PlaceDetailPage() {
     mutationFn: reviewsApi.remove,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['place', slug] });
+      toast.info('Đã xóa đánh giá.');
+    },
+    onError: (err: Error) => {
+      toast.error(err.message);
     },
   });
 
@@ -102,8 +129,24 @@ export function PlaceDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
-        <div className="h-80 animate-pulse rounded-3xl bg-stone-200 dark:bg-stone-800" />
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+        <div className="mb-5 h-5 w-36 animate-pulse rounded-md bg-stone-200 dark:bg-stone-800" />
+        <div className="overflow-hidden rounded-3xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
+          <div className="h-[300px] animate-pulse bg-stone-200 sm:h-[440px] dark:bg-stone-800" />
+          <div className="space-y-4 p-6 sm:p-8">
+            <div className="h-5 w-32 animate-pulse rounded-full bg-stone-200 dark:bg-stone-800" />
+            <div className="h-9 w-2/3 animate-pulse rounded-lg bg-stone-200 dark:bg-stone-800" />
+            <div className="space-y-2 pt-2">
+              <div className="h-4 w-full animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+              <div className="h-4 w-5/6 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+            </div>
+            <div className="grid gap-3 pt-4 sm:grid-cols-3">
+              <div className="h-5 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+              <div className="h-5 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+              <div className="h-5 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -139,12 +182,71 @@ export function PlaceDetailPage() {
     setActiveImageIndex((prev) => (prev + 1) % images.length);
   };
 
+  const branches = place.branches || [];
+  const activeBranch =
+    branches.find((b) => b.id === (selectedBranchId || branchParam)) ||
+    branches[0] ||
+    null;
+
+  const activeDistrict = activeBranch?.district ?? place.district;
+  const activeAddress = activeBranch?.address ?? place.address;
+  const activeLat = activeBranch?.latitude ?? place.latitude;
+  const activeLng = activeBranch?.longitude ?? place.longitude;
+  const activePhone = activeBranch?.phone ?? place.phone;
+  const activeOpenTime = activeBranch?.openTime ?? place.openTime;
+  const activeCloseTime = activeBranch?.closeTime ?? place.closeTime;
+  const activeOpeningSlots = activeBranch?.openingSlots ?? place.openingSlots;
+
+  const handleSelectBranch = (branchId: string) => {
+    setSelectedBranchId(branchId);
+    const next = new URLSearchParams(searchParams);
+    next.set('branch', branchId);
+    setSearchParams(next, { replace: true });
+  };
+
   const destinationParam =
-    place.latitude != null && place.longitude != null
-      ? `${place.latitude},${place.longitude}`
-      : encodeURIComponent(`${place.name}, ${place.address}`);
+    activeLat != null && activeLng != null
+      ? `${activeLat},${activeLng}`
+      : encodeURIComponent(`${place.name}, ${activeAddress}`);
   const originParam = coords ? `&origin=${coords.lat},${coords.lng}` : '';
   const googleMapsDirectionsUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${destinationParam}`;
+  const openStatus = getPlaceOpenStatus(
+    activeOpenTime,
+    activeCloseTime,
+    activeOpeningSlots
+  );
+  const hoursText = formatOpeningHoursDisplay(
+    activeOpenTime,
+    activeCloseTime,
+    activeOpeningSlots
+  );
+
+  const handleSharePlace = async () => {
+    const shareUrl = window.location.href;
+    const shareText = `Gặp tý không? Ghé ${place.name} (${activeAddress}) nhé!`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${place.name} — Gặp tý không`,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+      toast.success('Đã copy lời mời rủ bạn kèm link quán!');
+    } catch {
+      toast.error('Không thể sao chép link, bạn hãy copy từ thanh địa chỉ nhé.');
+    }
+  };
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -284,7 +386,8 @@ export function PlaceDetailPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                {CATEGORY_LABELS[place.category]} · {place.district}
+                {CATEGORY_LABELS[place.category]} · {activeDistrict}
+                {branches.length > 1 ? ` · ${branches.length} cơ sở` : ''}
               </span>
               <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-4xl">
                 {place.name}
@@ -325,19 +428,72 @@ export function PlaceDetailPage() {
             {place.description}
           </p>
 
-          <div className="mt-6 grid gap-3 border-t border-stone-100 pt-5 text-sm sm:grid-cols-3 dark:border-stone-800">
-            <div className="flex items-start gap-2 text-stone-600 dark:text-stone-300">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <span>{place.address}</span>
+          {branches.length > 1 && (
+            <div className="mt-5 rounded-2xl border border-stone-200/80 bg-stone-50/70 p-3.5 dark:border-stone-800 dark:bg-stone-950/50">
+              <p className="mb-2 text-xs font-semibold text-stone-600 dark:text-stone-400">
+                Chọn cơ sở ({branches.length} cơ sở):
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {branches.map((branch) => {
+                  const isActive = activeBranch?.id === branch.id;
+                  return (
+                    <button
+                      key={branch.id}
+                      type="button"
+                      onClick={() => handleSelectBranch(branch.id)}
+                      className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        isActive
+                          ? 'border-amber-500 bg-amber-600 text-white shadow-xs'
+                          : 'border-stone-200 bg-white text-stone-700 hover:border-amber-400 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200'
+                      }`}
+                    >
+                      {branch.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-stone-600 dark:text-stone-300">
-              <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+          )}
+
+          <div className="mt-6 grid gap-4 border-t border-stone-100 pt-5 text-sm sm:grid-cols-2 dark:border-stone-800">
+            <div className="flex items-start gap-2.5 text-stone-600 dark:text-stone-300">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>{activeAddress}</span>
+            </div>
+
+            <div className="flex items-start gap-2.5 text-stone-600 dark:text-stone-300">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Giờ mở cửa: {hoursText || 'Đang cập nhật'}</span>
+                {openStatus && (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${openStatus.badgeClass}`}
+                  >
+                    {openStatus.label}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2.5 font-medium text-stone-700 dark:text-stone-200">
+              <Banknote className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <span>
-                Giờ mở cửa: {place.openTime || '?'} - {place.closeTime || '?'}
+                Giá tham khảo: {formatPriceRange(place.priceMin, place.priceMax)}
               </span>
             </div>
-            <div className="font-medium text-stone-700 dark:text-stone-200">
-              Giá tham khảo: {formatPriceRange(place.priceMin, place.priceMax)}
+
+            <div className="flex items-start gap-2.5 text-stone-600 dark:text-stone-300">
+              <Phone className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              {activePhone ? (
+                <a
+                  href={`tel:${activePhone.replace(/\s+/g, '')}`}
+                  className="font-semibold text-amber-700 hover:underline dark:text-amber-400"
+                >
+                  Hotline: {activePhone}
+                </a>
+              ) : (
+                <span>Hotline: Đang cập nhật</span>
+              )}
             </div>
           </div>
 
@@ -379,6 +535,15 @@ export function PlaceDetailPage() {
                   : coords
                     ? 'Cập nhật vị trí xuất phát'
                     : 'Lấy vị trí hiện tại làm điểm xuất phát'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSharePlace}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-900/50"
+              >
+                <Share2 className="h-4 w-4" />
+                Rủ bạn đi cùng
               </button>
 
               {place.sourceUrl && (
@@ -511,12 +676,23 @@ export function PlaceDetailPage() {
       )}
 
       {/* Map */}
-      {place.latitude != null && place.longitude != null && (
+      {(activeLat != null && activeLng != null) ||
+      branches.some((b) => b.latitude != null && b.longitude != null) ? (
         <section className="mt-8">
-          <h2 className="mb-3 text-lg font-bold">Vị trí trên bản đồ</h2>
-          <MapView places={[place]} heightClass="h-[300px]" />
+          <h2 className="mb-3 text-lg font-bold">
+            Vị trí trên bản đồ
+            {branches.length > 1 ? ` (${branches.length} cơ sở)` : ''}
+          </h2>
+          <MapView
+            places={[place]}
+            heightClass="h-[320px]"
+            selectedBranchId={activeBranch?.id}
+            onSelectBranch={
+              branches.length > 1 ? handleSelectBranch : undefined
+            }
+          />
         </section>
-      )}
+      ) : null}
 
       {/* Reviews */}
       <section className="mt-10 space-y-6">

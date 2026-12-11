@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, requireAuth, signToken } from '../middlewares/auth';
+import { authLimiter } from '../middlewares/rateLimit';
 
 const router = Router();
 
@@ -17,7 +18,7 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Vui lòng nhập mật khẩu'),
 });
 
-router.post('/register', async (req, res: Response, next: NextFunction) => {
+router.post('/register', authLimiter, async (req, res: Response, next: NextFunction) => {
   try {
     const data = registerSchema.parse(req.body);
 
@@ -53,7 +54,7 @@ router.post('/register', async (req, res: Response, next: NextFunction) => {
   }
 });
 
-router.post('/login', async (req, res: Response, next: NextFunction) => {
+router.post('/login', authLimiter, async (req, res: Response, next: NextFunction) => {
   try {
     const data = loginSchema.parse(req.body);
 

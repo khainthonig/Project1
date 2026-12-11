@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Heart } from 'lucide-react';
 import { favoritesApi } from '../services/api';
 import { PlaceCard } from '../components/PlaceCard';
+import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { useAuth } from '../context/AuthContext';
 
 export function FavoritesPage() {
@@ -48,10 +49,7 @@ export function FavoritesPage() {
       {isLoading ? (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-72 animate-pulse rounded-2xl bg-stone-200 dark:bg-stone-800"
-            />
+            <PlaceCardSkeleton key={i} />
           ))}
         </div>
       ) : data && data.items.length > 0 ? (

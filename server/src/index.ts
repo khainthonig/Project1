@@ -9,8 +9,10 @@ import uploadRoutes from './routes/upload';
 import adminRoutes from './routes/admin';
 import chatRoutes from './routes/chat';
 import { errorHandler } from './middlewares/errorHandler';
+import { apiLimiter } from './middlewares/rateLimit';
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 4000;
 
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
@@ -31,6 +33,7 @@ app.use(
   })
 );
 app.use(express.json());
+app.use('/api', apiLimiter);
 
 app.get('/api/health', (_req, res) => {
   res.json({

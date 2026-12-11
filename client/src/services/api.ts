@@ -137,10 +137,58 @@ export const favoritesApi = {
     ),
 };
 
+async function compressImageIfNeeded(file: File): Promise<File> {
+  if (file.size <= 3.5 * 1024 * 1024 || !file.type.startsWith('image/')) {
+    return file;
+  }
+
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Không đọc được ảnh'));
+      reader.readAsDataURL(file);
+    });
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Không tải được ảnh'));
+      el.src = dataUrl;
+    });
+
+    const maxDim = 2048;
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      const ratio = Math.min(maxDim / width, maxDim / height);
+      width = Math.round(width * ratio);
+      height = Math.round(height * ratio);
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85)
+    );
+    if (!blob || blob.size >= file.size) return file;
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
 export const uploadApi = {
-  uploadImage: (file: File) => {
+  uploadImage: async (file: File) => {
+    const readyFile = await compressImageIfNeeded(file);
     const formData = new FormData();
-    formData.append('image', file);
+    formData.append('image', readyFile);
     return request<{ url: string }>('/upload', {
       method: 'POST',
       body: formData,
@@ -183,8 +231,19 @@ export const adminApi = {
         priceMax: number;
         openTime: string;
         closeTime: string;
+        openingSlots?: string;
+        phone?: string;
         description: string;
         sourceUrl: string;
+        branches?: Array<{
+          name: string;
+          district: string;
+          address: string;
+          phone?: string;
+          openTime?: string;
+          closeTime?: string;
+          openingSlots?: string;
+        }>;
       };
       engine: 'gemini' | 'rule-based';
     }>('/admin/parse-caption', {
@@ -192,13 +251,19 @@ export const adminApi = {
       body: JSON.stringify({ caption }),
     }),
   resolveMapLink: (url: string) =>
-    request<{ latitude: number; longitude: number; resolvedUrl: string }>(
-      '/admin/resolve-map-link',
-      {
-        method: 'POST',
-        body: JSON.stringify({ url }),
-      }
-    ),
+    request<{
+      latitude: number;
+      longitude: number;
+      resolvedUrl: string;
+      name?: string;
+      slug?: string;
+      category?: 'CAFE' | 'FOOD' | 'ENTERTAINMENT';
+      address?: string;
+      districtHint?: string;
+    }>('/admin/resolve-map-link', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
 };
 
 export interface ChatHistoryItem {

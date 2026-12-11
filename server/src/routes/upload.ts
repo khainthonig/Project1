@@ -3,13 +3,14 @@ import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import { z } from 'zod';
 import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
+import { uploadLimiter } from '../middlewares/rateLimit';
 
 const router = Router();
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB
+    fileSize: 10 * 1024 * 1024, // 10MB
   },
   fileFilter: (_req, file, cb) => {
     if (!file.mimetype.startsWith('image/')) {
@@ -79,6 +80,7 @@ function uploadBufferToCloudinary(
 router.post(
   '/',
   requireAuth,
+  uploadLimiter,
   upload.single('image'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {

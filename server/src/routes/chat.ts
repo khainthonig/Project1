@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { generateGeminiJson } from '../utils/gemini';
 import { haversineDistanceKm } from '../utils/geo';
+import { aiLimiter } from '../middlewares/rateLimit';
 
 const router = Router();
 
@@ -139,7 +140,7 @@ function buildPlaceWhere(filters: ChatFilters): Prisma.PlaceWhereInput {
 }
 
 // POST /api/chat
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', aiLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { message, history = [], userLat, userLng } = chatBodySchema.parse(req.body);
     const hasCoords = typeof userLat === 'number' && typeof userLng === 'number';
