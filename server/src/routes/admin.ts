@@ -250,10 +250,19 @@ function parseCaptionRuleBased(caption: string): ParsedPlaceDraft {
   const normalizedSlots = timeMatches
     .map((m) => `${normalizeTime(m[1])}-${normalizeTime(m[2])}`)
     .filter((s) => s.length >= 9);
-  const firstOpen = timeMatches[0] ? normalizeTime(timeMatches[0][1]) : '07:30';
-  const firstClose = timeMatches[0] ? normalizeTime(timeMatches[0][2]) : '22:30';
+  const is24h = /(24h|24\/24|24\/7|mở\s*24\s*giờ)/i.test(caption);
+  const firstOpen = is24h
+    ? '00:00'
+    : timeMatches[0]
+      ? normalizeTime(timeMatches[0][1])
+      : '07:30';
+  const firstClose = is24h
+    ? '00:00'
+    : timeMatches[0]
+      ? normalizeTime(timeMatches[0][2])
+      : '22:30';
   const openingSlots =
-    normalizedSlots.length > 1 ? normalizedSlots.join(', ') : '';
+    !is24h && normalizedSlots.length > 1 ? normalizedSlots.join(', ') : '';
 
   const kPrices = [...caption.matchAll(/(\d{2,3})\s*(k|cành|nghìn)/gi)].map(
     (m) => Number(m[1]) * 1000

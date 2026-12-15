@@ -48,8 +48,55 @@ const placeBodySchema = z.object({
   menuImages: z.array(z.string().url()).default([]),
   sourceUrl: z.string().trim().url().optional().or(z.literal('')),
   tagSlugs: z.array(z.string().trim()).optional(),
+  tagNames: z.array(z.string().trim().min(1).max(40)).max(15).optional(),
   branches: z.array(branchSchema).max(30).optional(),
 });
+
+function toTagSlug(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/^#+/, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50);
+}
+
+async function resolveTagIds(
+  tx: Prisma.TransactionClient,
+  tagSlugs?: string[],
+  tagNames?: string[]
+): Promise<string[]> {
+  const ids = new Set<string>();
+
+  if (tagSlugs && tagSlugs.length > 0) {
+    const existing = await tx.tag.findMany({
+      where: { slug: { in: tagSlugs } },
+      select: { id: true },
+    });
+    existing.forEach((t) => ids.add(t.id));
+  }
+
+  if (tagNames && tagNames.length > 0) {
+    for (const rawName of tagNames) {
+      const cleanName = rawName.replace(/^#+/, '').trim();
+      const slug = toTagSlug(cleanName);
+      if (!cleanName || !slug) continue;
+      const upserted = await tx.tag.upsert({
+        where: { slug },
+        update: {},
+        create: { name: cleanName, slug },
+        select: { id: true },
+      });
+      ids.add(upserted.id);
+    }
+  }
+
+  return Array.from(ids);
+}
 
 function calcPointDistanceKm(
   hasUserCoords: boolean,
@@ -159,6 +206,18 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
               },
             },
           },
+          {
+            tags: {
+              some: {
+                tag: {
+                  OR: [
+                    { name: { contains: keyword, mode: 'insensitive' } },
+                    { slug: { contains: keyword, mode: 'insensitive' } },
+                  ],
+                },
+              },
+            },
+          },
         ],
       });
     }
@@ -203,10 +262,13 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
     let orderBy: Prisma.PlaceOrderByWithRelationInput[] = [
       { reviewCount: 'desc' },
+      { viewCount: 'desc' },
       { avgRating: 'desc' },
     ];
     if (sort === 'rating') {
       orderBy = [{ avgRating: 'desc' }, { reviewCount: 'desc' }];
+    } else if (sort === 'views') {
+      orderBy = [{ viewCount: 'desc' }, { avgRating: 'desc' }];
     } else if (sort === 'newest') {
       orderBy = [{ createdAt: 'desc' }];
     } else if (sort === 'price_asc') {
@@ -494,6 +556,68 @@ Trả về ĐÚNG 1 JSON object:
   }
 );
 
+// GET /api/places/:slug/similar - Gợi ý các quán cùng vibe (chung hashtag hoặc cùng loại hình)
+router.get(
+  '/:slug/similar',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const slug = String(req.params.slug);
+      const current = await prisma.place.findUnique({
+        where: { slug },
+        include: { tags: { include: { tag: true } } },
+      });
+
+      if (!current) {
+        res.status(404).json({ message: 'Không tìm thấy địa điểm này.' });
+        return;
+      }
+
+      const currentTagIds = new Set(current.tags.map((t) => t.tagId));
+
+      const candidates = await prisma.place.findMany({
+        where: { id: { not: current.id } },
+        take: 36,
+        orderBy: [{ avgRating: 'desc' }, { reviewCount: 'desc' }],
+        include: {
+          tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
+
+      const scored = candidates
+        .map((place) => {
+          const sharedTags = place.tags
+            .map((pt) => pt.tag)
+            .filter((tag) => currentTagIds.has(tag.id));
+          const sameCategory = place.category === current.category;
+          const score = sharedTags.length * 10 + (sameCategory ? 3 : 0);
+          const matchedVibe =
+            sharedTags.length > 0
+              ? `Cùng vibe ${sharedTags[0].name.toLowerCase()}`
+              : sameCategory
+                ? 'Cùng phong cách'
+                : 'Gợi ý cho bạn';
+
+          return {
+            place: {
+              ...place,
+              tags: place.tags.map((pt) => pt.tag),
+              matchedVibe,
+            },
+            score,
+          };
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 10)
+        .map((x) => x.place);
+
+      res.json({ items: scored });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // GET /api/places/:slug
 router.get('/:slug', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -520,8 +644,17 @@ router.get('/:slug', async (req: Request, res: Response, next: NextFunction) => 
       return;
     }
 
+    // Tăng lượt xem không chặn response
+    void prisma.place
+      .update({
+        where: { id: place.id },
+        data: { viewCount: { increment: 1 } },
+      })
+      .catch(() => {});
+
     res.json({
       ...place,
+      viewCount: place.viewCount + 1,
       tags: place.tags.map((pt) => pt.tag),
     });
   } catch (err) {
@@ -536,7 +669,9 @@ router.post(
   requireAdmin,
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const { tagSlugs, branches, ...fields } = placeBodySchema.parse(req.body);
+      const { tagSlugs, tagNames, branches, ...fields } = placeBodySchema.parse(
+        req.body
+      );
 
       const existing = await prisma.place.findUnique({
         where: { slug: fields.slug },
@@ -545,11 +680,6 @@ router.post(
         res.status(409).json({ message: 'Slug địa điểm đã tồn tại.' });
         return;
       }
-
-      const tags =
-        tagSlugs && tagSlugs.length > 0
-          ? await prisma.tag.findMany({ where: { slug: { in: tagSlugs } } })
-          : [];
 
       const normalizedBranches =
         branches && branches.length > 0
@@ -582,28 +712,31 @@ router.post(
 
       const primaryBranch = normalizedBranches[0];
 
-      const created = await prisma.place.create({
-        data: {
-          ...fields,
-          district: primaryBranch.district,
-          address: primaryBranch.address,
-          latitude: primaryBranch.latitude,
-          longitude: primaryBranch.longitude,
-          phone: primaryBranch.phone,
-          openTime: primaryBranch.openTime,
-          closeTime: primaryBranch.closeTime,
-          openingSlots: primaryBranch.openingSlots,
-          tags: {
-            create: tags.map((tag) => ({ tagId: tag.id })),
+      const created = await prisma.$transaction(async (tx) => {
+        const tagIds = await resolveTagIds(tx, tagSlugs, tagNames);
+        return tx.place.create({
+          data: {
+            ...fields,
+            district: primaryBranch.district,
+            address: primaryBranch.address,
+            latitude: primaryBranch.latitude,
+            longitude: primaryBranch.longitude,
+            phone: primaryBranch.phone,
+            openTime: primaryBranch.openTime,
+            closeTime: primaryBranch.closeTime,
+            openingSlots: primaryBranch.openingSlots,
+            tags: {
+              create: tagIds.map((tagId) => ({ tagId })),
+            },
+            branches: {
+              create: normalizedBranches,
+            },
           },
-          branches: {
-            create: normalizedBranches,
+          include: {
+            tags: { include: { tag: true } },
+            branches: { orderBy: { sortOrder: 'asc' } },
           },
-        },
-        include: {
-          tags: { include: { tag: true } },
-          branches: { orderBy: { sortOrder: 'asc' } },
-        },
+        });
       });
 
       res.status(201).json({
@@ -624,7 +757,7 @@ router.patch(
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = String(req.params.id);
-      const { tagSlugs, branches, ...fields } = placeBodySchema
+      const { tagSlugs, tagNames, branches, ...fields } = placeBodySchema
         .partial()
         .parse(req.body);
 
@@ -638,14 +771,12 @@ router.patch(
         branches && branches.length > 0 ? branches[0] : undefined;
 
       const updated = await prisma.$transaction(async (tx) => {
-        if (tagSlugs !== undefined) {
+        if (tagSlugs !== undefined || tagNames !== undefined) {
           await tx.placeTag.deleteMany({ where: { placeId: id } });
-          if (tagSlugs.length > 0) {
-            const tags = await tx.tag.findMany({
-              where: { slug: { in: tagSlugs } },
-            });
+          const tagIds = await resolveTagIds(tx, tagSlugs, tagNames);
+          if (tagIds.length > 0) {
             await tx.placeTag.createMany({
-              data: tags.map((tag) => ({ placeId: id, tagId: tag.id })),
+              data: tagIds.map((tagId) => ({ placeId: id, tagId })),
             });
           }
         }

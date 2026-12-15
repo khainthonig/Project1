@@ -1,10 +1,19 @@
 import { Link } from 'react-router-dom';
-import { Clock, Heart, MapPin, Star } from 'lucide-react';
+import { Clock, Eye, Heart, MapPin, Star } from 'lucide-react';
 import { CATEGORY_LABELS, type Place } from '../types';
 import {
   formatOpeningHoursDisplay,
   getPlaceBestOpenStatus,
 } from '../utils/openHours';
+import { NoelSticker } from './NoelSticker';
+
+const TAG_PASTEL_CLASSES = [
+  'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300',
+  'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
+  'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
+  'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
+  'bg-violet-50 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300',
+];
 
 interface PlaceCardProps {
   place: Place;
@@ -39,8 +48,9 @@ export function PlaceCard({
   );
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-xs transition duration-200 hover:-translate-y-1 hover:shadow-md dark:border-stone-800 dark:bg-stone-900">
-      <div className="relative aspect-[4/3] overflow-hidden bg-stone-200 dark:bg-stone-800">
+    <article className="group relative flex flex-col overflow-visible rounded-2xl border border-stone-200/80 bg-white shadow-xs transition duration-200 hover:-translate-y-1 hover:shadow-md dark:border-stone-800 dark:bg-stone-900">
+      <NoelSticker seed={place.id} />
+      <div className="relative aspect-[4/3] overflow-hidden rounded-t-2xl bg-stone-200 dark:bg-stone-800">
         <Link to={`/places/${place.slug}`} className="block h-full w-full">
           <img
             src={coverImage}
@@ -122,18 +132,32 @@ export function PlaceCard({
           )}
         </div>
 
-        {place.tags && place.tags.length > 0 && (
-          <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
-            {place.tags.slice(0, 3).map((tag) => (
-              <span
-                key={tag.id}
-                className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600 dark:bg-stone-800 dark:text-stone-300"
-              >
-                #{tag.name}
-              </span>
-            ))}
-          </div>
-        )}
+        <div className="mt-auto flex items-end justify-between gap-2 pt-3">
+          {place.tags && place.tags.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {place.tags.slice(0, 3).map((tag, idx) => (
+                <span
+                  key={tag.id}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                    TAG_PASTEL_CLASSES[idx % TAG_PASTEL_CLASSES.length]
+                  }`}
+                >
+                  #{tag.name}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span />
+          )}
+
+          <span
+            title={`${(place.viewCount ?? 0).toLocaleString('vi-VN')} lượt xem`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+          >
+            <Eye className="h-3 w-3" />
+            {(place.viewCount ?? 0).toLocaleString('vi-VN')}
+          </span>
+        </div>
       </div>
     </article>
   );

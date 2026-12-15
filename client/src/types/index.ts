@@ -69,10 +69,12 @@ export interface Place {
   distanceKm?: number | null;
   avgRating: number;
   reviewCount: number;
+  viewCount?: number;
   createdAt?: string;
   branches?: PlaceBranch[];
   tags: Tag[];
   reviews?: Review[];
+  matchedVibe?: string;
 }
 
 export interface PlacesQueryParams {
@@ -86,7 +88,7 @@ export interface PlacesQueryParams {
   lng?: number;
   radiusKm?: string;
   openNow?: boolean | '';
-  sort?: 'popular' | 'rating' | 'newest' | 'price_asc' | 'nearest';
+  sort?: 'popular' | 'rating' | 'newest' | 'price_asc' | 'nearest' | 'views';
   page?: number;
   limit?: number;
 }

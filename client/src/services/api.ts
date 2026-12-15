@@ -97,6 +97,8 @@ export const placesApi = {
       body: JSON.stringify({ query }),
     }),
   getBySlug: (slug: string) => request<Place>(`/places/${slug}`),
+  getSimilar: (slug: string) =>
+    request<{ items: Place[] }>(`/places/${slug}/similar`),
   create: (payload: Record<string, unknown>) =>
     request<Place>('/places', {
       method: 'POST',

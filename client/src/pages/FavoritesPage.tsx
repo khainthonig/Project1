@@ -1,14 +1,14 @@
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Heart } from 'lucide-react';
 import { favoritesApi } from '../services/api';
 import { PlaceCard } from '../components/PlaceCard';
 import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { useAuth } from '../context/AuthContext';
+import { useToggleFavorite } from '../hooks/useToggleFavorite';
 
 export function FavoritesPage() {
   const { user } = useAuth();
-  const queryClient = useQueryClient();
 
   const { data, isLoading } = useQuery({
     queryKey: ['favorites'],
@@ -16,12 +16,7 @@ export function FavoritesPage() {
     enabled: Boolean(user),
   });
 
-  const toggleFav = useMutation({
-    mutationFn: favoritesApi.toggle,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['favorites'] });
-    },
-  });
+  const toggleFav = useToggleFavorite();
 
   if (!user) {
     return (
@@ -47,13 +42,13 @@ export function FavoritesPage() {
       </h1>
 
       {isLoading ? (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
             <PlaceCardSkeleton key={i} />
           ))}
         </div>
       ) : data && data.items.length > 0 ? (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {data.items.map((place) => (
             <PlaceCard
               key={place.id}

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
   Coffee,
+  Dices,
   MapPin,
   Search,
   Sparkles,
@@ -14,6 +15,7 @@ import { HANOI_WARDS } from '../types';
 import { PlaceCard } from '../components/PlaceCard';
 import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
+import { RandomPlaceModal } from '../components/RandomPlaceModal';
 import { useUserLocation } from '../hooks/useUserLocation';
 
 const COLLECTIONS = [
@@ -44,6 +46,7 @@ export function HomePage() {
   const [searchText, setSearchText] = useState('');
   const [smartMode, setSmartMode] = useState(true);
   const [searching, setSearching] = useState(false);
+  const [randomOpen, setRandomOpen] = useState(false);
   const navigate = useNavigate();
   const {
     coords,
@@ -57,7 +60,7 @@ export function HomePage() {
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['places', 'featured'],
-    queryFn: () => placesApi.list({ limit: 8, sort: 'popular' }),
+    queryFn: () => placesApi.list({ limit: 6, sort: 'popular' }),
     retry: 1,
   });
 
@@ -198,10 +201,23 @@ export function HomePage() {
                 <Sparkles className="h-4 w-4 text-amber-600" />
                 Vui chơi
               </Link>
+              <button
+                type="button"
+                onClick={() => setRandomOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-4 py-1.5 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-700"
+              >
+                <Dices className="h-4 w-4" />
+                Hôm nay đi đâu?
+              </button>
             </div>
           </div>
         </div>
       </section>
+
+      <RandomPlaceModal
+        open={randomOpen}
+        onClose={() => setRandomOpen(false)}
+      />
 
       {/* Nearby Places */}
       <NearbyPlacesSection
@@ -266,8 +282,8 @@ export function HomePage() {
         </div>
 
         {isLoading && (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, idx) => (
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, idx) => (
               <PlaceCardSkeleton key={idx} />
             ))}
           </div>
@@ -282,7 +298,7 @@ export function HomePage() {
         )}
 
         {data && data.items.length > 0 && (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {data.items.map((place) => (
               <PlaceCard key={place.id} place={place} />
             ))}

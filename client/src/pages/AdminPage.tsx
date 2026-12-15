@@ -36,8 +36,23 @@ import { LocationPickerMap } from '../components/LocationPickerMap';
 import {
   downloadExcelTemplate,
   parsePlacesExcelFile,
+  toSlug,
   type ParsedExcelPlace,
 } from '../utils/excelPlaces';
+
+const SUGGESTED_HASHTAGS = [
+  '24h',
+  'Ấm cúng',
+  'Yên tĩnh',
+  'Vintage',
+  'Lãng mạn',
+  'Sống ảo',
+  'Noel',
+  'Chạy deadline',
+  'Ăn đêm',
+  'View đẹp',
+  'Nhóm bạn',
+];
 
 type AdminTab = 'places' | 'reviews' | 'users';
 type ImageGroup = 'space' | 'menu';
@@ -93,6 +108,8 @@ export function AdminPage() {
   const [description, setDescription] = useState('');
   const [priceMin, setPriceMin] = useState('35000');
   const [priceMax, setPriceMax] = useState('80000');
+  const [tagNames, setTagNames] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
   const [branches, setBranches] = useState<BranchDraft[]>([
     createEmptyBranch(1),
   ]);
@@ -119,6 +136,9 @@ export function AdminPage() {
   const [uploading, setUploading] = useState(false);
   const [excelPreview, setExcelPreview] = useState<ParsedExcelPlace[]>([]);
   const [importingExcel, setImportingExcel] = useState(false);
+  const [confirmDeletePlace, setConfirmDeletePlace] = useState<Place | null>(
+    null
+  );
 
   const safeBranchIndex =
     activeBranchIndex < branches.length ? activeBranchIndex : 0;
@@ -186,6 +206,8 @@ export function AdminPage() {
     setDescription('');
     setPriceMin('35000');
     setPriceMax('80000');
+    setTagNames([]);
+    setTagInput('');
     setBranches([createEmptyBranch(1)]);
     setActiveBranchIndex(0);
     setSavedUrls({ space: [], menu: [] });
@@ -232,6 +254,8 @@ export function AdminPage() {
     setDescription(place.description);
     setPriceMin(place.priceMin != null ? String(place.priceMin) : '');
     setPriceMax(place.priceMax != null ? String(place.priceMax) : '');
+    setTagNames((place.tags || []).map((t) => t.name));
+    setTagInput('');
     if (place.branches && place.branches.length > 0) {
       setBranches(
         place.branches.map((b, idx) => ({
@@ -282,7 +306,11 @@ export function AdminPage() {
 
   const deletePlace = useMutation({
     mutationFn: placesApi.remove,
-    onSuccess: () => {
+    onSuccess: (_data, deletedId) => {
+      if (editingId === deletedId) {
+        resetPlaceForm();
+      }
+      setConfirmDeletePlace(null);
       queryClient.invalidateQueries({ queryKey: ['places'] });
       toast.info('Đã xóa địa điểm.');
     },
@@ -946,9 +974,32 @@ export function AdminPage() {
       setUploading(false);
     }
 
+    const resolvedSlug =
+      slug.trim() || toSlug(name) || `dia-diem-${Date.now()}`;
+    const pendingTag = tagInput.replace(/^#+/, '').trim();
+    const finalTagNames =
+      pendingTag &&
+      !tagNames.some((t) => t.toLowerCase() === pendingTag.toLowerCase())
+        ? [...tagNames, pendingTag]
+        : tagNames;
+
+    const has24hBranch = formattedBranches.some(
+      (b) =>
+        b.openTime === '00:00' &&
+        (b.closeTime === '00:00' || b.closeTime === '24:00') &&
+        !b.openingSlots
+    );
+    const resolvedTags = [...finalTagNames];
+    if (
+      has24hBranch &&
+      !resolvedTags.some((t) => t.toLowerCase() === '24h')
+    ) {
+      resolvedTags.push('24h');
+    }
+
     const payload = {
       name,
-      slug,
+      slug: resolvedSlug,
       category,
       district: primaryBranch.district,
       address: primaryBranch.address,
@@ -962,6 +1013,7 @@ export function AdminPage() {
       closeTime: primaryBranch.closeTime,
       openingSlots: primaryBranch.openingSlots,
       branches: formattedBranches,
+      tagNames: resolvedTags,
       images: finalSpaceImages,
       menuImages: finalMenuImages,
       sourceUrl: sourceUrl.trim() || undefined,
@@ -1245,24 +1297,109 @@ export function AdminPage() {
                   type="text"
                   required
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setName(nextName);
+                    if (!editingId) {
+                      setSlug(toSlug(nextName));
+                    }
+                  }}
                   placeholder="VD: Cà Phê Đinh"
                   className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
                 />
+                {name.trim() && (
+                  <p className="mt-1 text-[11px] text-stone-400">
+                    Link tự động: /places/{slug || toSlug(name)}
+                  </p>
+                )}
               </div>
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                  Slug URL <span className="text-rose-500">*</span>
+                  Hashtag / Vibe (giúp tìm kiếm tốt hơn)
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  placeholder="VD: ca-phe-dinh-hoan-kiem"
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        const clean = tagInput.replace(/^#+/, '').trim();
+                        if (
+                          clean &&
+                          !tagNames.some(
+                            (t) => t.toLowerCase() === clean.toLowerCase()
+                          )
+                        ) {
+                          setTagNames((prev) => [...prev, clean]);
+                        }
+                        setTagInput('');
+                      }
+                    }}
+                    placeholder="Gõ hashtag (VD: Yên tĩnh, Noel...) rồi Enter"
+                    className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
+                  />
+                  {tagInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = tagInput.replace(/^#+/, '').trim();
+                        if (
+                          clean &&
+                          !tagNames.some(
+                            (t) => t.toLowerCase() === clean.toLowerCase()
+                          )
+                        ) {
+                          setTagNames((prev) => [...prev, clean]);
+                        }
+                        setTagInput('');
+                      }}
+                      className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                    >
+                      Thêm
+                    </button>
+                  )}
+                </div>
+
+                {tagNames.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {tagNames.map((t) => (
+                      <span
+                        key={t}
+                        className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                      >
+                        #{t}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTagNames((prev) => prev.filter((x) => x !== t))
+                          }
+                          className="rounded-full p-0.5 hover:bg-amber-200/70 dark:hover:bg-amber-900"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {SUGGESTED_HASHTAGS.filter(
+                    (s) =>
+                      !tagNames.some((t) => t.toLowerCase() === s.toLowerCase())
+                  ).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setTagNames((prev) => [...prev, s])}
+                      className="rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-stone-600 transition hover:border-amber-400 hover:text-amber-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300"
+                    >
+                      + #{s}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
@@ -1433,54 +1570,139 @@ export function AdminPage() {
                     />
                   </div>
 
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      Giờ mở cửa (ca chính)
-                    </label>
-                    <input
-                      type="time"
-                      value={activeBranch.openTime}
-                      onChange={(e) =>
-                        updateBranch(safeBranchIndex, {
-                          openTime: e.target.value,
-                        })
-                      }
-                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
-                    />
-                  </div>
+                  {(() => {
+                    const is24h =
+                      activeBranch.openTime === '00:00' &&
+                      (activeBranch.closeTime === '00:00' ||
+                        activeBranch.closeTime === '24:00') &&
+                      !activeBranch.openingSlots.trim();
 
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      Giờ đóng cửa (ca chính)
-                    </label>
-                    <input
-                      type="time"
-                      value={activeBranch.closeTime}
-                      onChange={(e) =>
-                        updateBranch(safeBranchIndex, {
-                          closeTime: e.target.value,
-                        })
-                      }
-                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
-                    />
-                  </div>
+                    const select24h = () => {
+                      updateBranch(safeBranchIndex, {
+                        openTime: '00:00',
+                        closeTime: '00:00',
+                        openingSlots: '',
+                      });
+                      setTagNames((prev) =>
+                        prev.some((t) => t.toLowerCase() === '24h')
+                          ? prev
+                          : [...prev, '24h']
+                      );
+                    };
 
-                  <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      Nhiều khung giờ mở cửa trong ngày (không bắt buộc)
-                    </label>
-                    <input
-                      type="text"
-                      value={activeBranch.openingSlots}
-                      onChange={(e) =>
-                        updateBranch(safeBranchIndex, {
-                          openingSlots: e.target.value,
-                        })
+                    const selectCustomHours = () => {
+                      if (!is24h) return;
+                      updateBranch(safeBranchIndex, {
+                        openTime: '07:30',
+                        closeTime: '22:30',
+                      });
+                      const otherHas24h = branches.some(
+                        (b, idx) =>
+                          idx !== safeBranchIndex &&
+                          b.openTime === '00:00' &&
+                          (b.closeTime === '00:00' ||
+                            b.closeTime === '24:00') &&
+                          !b.openingSlots.trim()
+                      );
+                      if (!otherHas24h) {
+                        setTagNames((prev) =>
+                          prev.filter((t) => t.toLowerCase() !== '24h')
+                        );
                       }
-                      placeholder="VD: 10:30-14:00, 17:30-22:30 (để trống nếu chỉ mở 1 khung giờ liên tục)"
-                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
-                    />
-                  </div>
+                    };
+
+                    return (
+                      <>
+                        <div className="sm:col-span-2">
+                          <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                            Chế độ giờ mở cửa
+                          </label>
+                          <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1 dark:border-stone-700 dark:bg-stone-900">
+                            <button
+                              type="button"
+                              onClick={selectCustomHours}
+                              className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+                                !is24h
+                                  ? 'bg-amber-600 text-white shadow-xs'
+                                  : 'text-stone-600 hover:text-stone-900 dark:text-stone-300 dark:hover:text-white'
+                              }`}
+                            >
+                              Tùy chỉnh
+                            </button>
+                            <button
+                              type="button"
+                              onClick={select24h}
+                              className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+                                is24h
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'text-stone-600 hover:text-stone-900 dark:text-stone-300 dark:hover:text-white'
+                              }`}
+                            >
+                              Mở 24h
+                            </button>
+                          </div>
+                          {is24h && (
+                            <p className="mt-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                              Cơ sở này hoạt động 24/7 và đã tự động gắn hashtag #24h.
+                            </p>
+                          )}
+                        </div>
+
+                        {!is24h && (
+                          <>
+                            <div>
+                              <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                                Giờ mở cửa (ca chính)
+                              </label>
+                              <input
+                                type="time"
+                                value={activeBranch.openTime}
+                                onChange={(e) =>
+                                  updateBranch(safeBranchIndex, {
+                                    openTime: e.target.value,
+                                  })
+                                }
+                                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                                Giờ đóng cửa (ca chính)
+                              </label>
+                              <input
+                                type="time"
+                                value={activeBranch.closeTime}
+                                onChange={(e) =>
+                                  updateBranch(safeBranchIndex, {
+                                    closeTime: e.target.value,
+                                  })
+                                }
+                                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2">
+                              <label className="mb-1.5 block text-xs font-semibold text-stone-600 dark:text-stone-400">
+                                Nhiều khung giờ mở cửa trong ngày (không bắt buộc)
+                              </label>
+                              <input
+                                type="text"
+                                value={activeBranch.openingSlots}
+                                onChange={(e) =>
+                                  updateBranch(safeBranchIndex, {
+                                    openingSlots: e.target.value,
+                                  })
+                                }
+                                placeholder="VD: 10:30-14:00, 17:30-22:30 (để trống nếu chỉ mở 1 khung giờ liên tục)"
+                                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-900"
+                              />
+                            </div>
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   <div className="sm:col-span-2">
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -1890,7 +2112,7 @@ export function AdminPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deletePlace.mutate(place.id)}
+                        onClick={() => setConfirmDeletePlace(place)}
                         className="rounded-lg p-2 text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
                         title="Xóa địa điểm"
                       >
@@ -2112,6 +2334,47 @@ export function AdminPage() {
                   );
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeletePlace && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => !deletePlace.isPending && setConfirmDeletePlace(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl dark:border-stone-800 dark:bg-stone-900"
+          >
+            <h3 className="text-lg font-bold text-stone-900 dark:text-stone-100">
+              Xác nhận xóa địa điểm
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-stone-600 dark:text-stone-400">
+              Bạn có chắc chắn muốn xóa{' '}
+              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                {confirmDeletePlace.name}
+              </span>
+              ? Toàn bộ cơ sở, đánh giá và ảnh trên Cloudinary của quán này sẽ bị xóa vĩnh viễn.
+            </p>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletePlace.isPending}
+                onClick={() => setConfirmDeletePlace(null)}
+                className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deletePlace.isPending}
+                onClick={() => deletePlace.mutate(confirmDeletePlace.id)}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletePlace.isPending ? 'Đang xóa...' : 'Xóa địa điểm'}
+              </button>
             </div>
           </div>
         </div>

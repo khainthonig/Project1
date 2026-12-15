@@ -1,21 +1,24 @@
 import { type FormEvent, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, LayoutGrid, LocateFixed, Map as MapIcon, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Clock, Dices, LayoutGrid, LocateFixed, Map as MapIcon, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { favoritesApi, placesApi } from '../services/api';
 import { type Category, CATEGORY_LABELS, HANOI_WARDS } from '../types';
 import { PlaceCard } from '../components/PlaceCard';
 import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { MapView } from '../components/MapView';
 import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
+import { RandomPlaceModal } from '../components/RandomPlaceModal';
 import { useAuth } from '../context/AuthContext';
 import { useUserLocation } from '../hooks/useUserLocation';
+import { useToggleFavorite } from '../hooks/useToggleFavorite';
 
 export function ExplorePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewMode, setViewMode] = useState<'grid' | 'map'>('grid');
   const [smartQuery, setSmartQuery] = useState('');
   const [smartLoading, setSmartLoading] = useState(false);
+  const [randomOpen, setRandomOpen] = useState(false);
   const {
     coords: userCoords,
     address: userAddress,
@@ -27,7 +30,7 @@ export function ExplorePage() {
     clearLocation,
   } = useUserLocation();
   const { user } = useAuth();
-  const queryClient = useQueryClient();
+  const toggleFavMutation = useToggleFavorite();
 
   const q = searchParams.get('q') || '';
   const category = (searchParams.get('category') as Category | '') || '';
@@ -43,7 +46,8 @@ export function ExplorePage() {
       | 'rating'
       | 'newest'
       | 'price_asc'
-      | 'nearest') || 'popular';
+      | 'nearest'
+      | 'views') || 'popular';
   const page = Number(searchParams.get('page') || '1');
 
   const handleFindNearMe = () => {
@@ -135,13 +139,6 @@ export function ExplorePage() {
 
   const favoriteIds = new Set(favData?.items.map((p) => p.id) ?? []);
 
-  const toggleFavMutation = useMutation({
-    mutationFn: favoritesApi.toggle,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['favorites'] });
-    },
-  });
-
   const handleSmartSearch = async (e: FormEvent) => {
     e.preventDefault();
     const text = smartQuery.trim();
@@ -191,6 +188,15 @@ export function ExplorePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start">
+          <button
+            type="button"
+            onClick={() => setRandomOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-700"
+          >
+            <Dices className="h-4 w-4" />
+            Hôm nay đi đâu?
+          </button>
+
           <button
             type="button"
             onClick={handleFindNearMe}
@@ -344,6 +350,7 @@ export function ExplorePage() {
             className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
           >
             <option value="popular">Phổ biến nhất</option>
+            <option value="views">Xem nhiều nhất</option>
             {userCoords && <option value="nearest">Gần tôi nhất</option>}
             <option value="rating">Đánh giá cao nhất</option>
             <option value="newest">Mới nhất</option>
@@ -470,7 +477,7 @@ export function ExplorePage() {
 
       {/* Results */}
       {isLoading && (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 8 }).map((_, i) => (
             <PlaceCardSkeleton key={i} />
           ))}
@@ -503,7 +510,7 @@ export function ExplorePage() {
               Không tìm thấy địa điểm phù hợp với bộ lọc hiện tại.
             </div>
           ) : (
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {data.items.map((place) => (
                 <PlaceCard
                   key={place.id}
@@ -543,6 +550,10 @@ export function ExplorePage() {
           )}
         </>
       )}
+      <RandomPlaceModal
+        open={randomOpen}
+        onClose={() => setRandomOpen(false)}
+      />
     </div>
   );
 }

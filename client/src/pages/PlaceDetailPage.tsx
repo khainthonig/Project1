@@ -1,13 +1,15 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type ChangeEvent, type ClipboardEvent, type FormEvent, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Banknote,
+  Camera,
   ChevronLeft,
   ChevronRight,
   Clock,
   ExternalLink,
+  Eye,
   Heart,
   LocateFixed,
   MapPin,
@@ -15,17 +17,24 @@ import {
   Navigation,
   Phone,
   Share2,
+  Sparkles,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
-import { favoritesApi, placesApi, reviewsApi } from '../services/api';
+import {
+  favoritesApi,
+  placesApi,
+  reviewsApi,
+  uploadApi,
+} from '../services/api';
 import { CATEGORY_LABELS } from '../types';
-import { formatPriceRange } from '../components/PlaceCard';
+import { formatPriceRange, PlaceCard } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useUserLocation } from '../hooks/useUserLocation';
+import { useToggleFavorite } from '../hooks/useToggleFavorite';
 import {
   formatOpeningHoursDisplay,
   getPlaceOpenStatus,
@@ -45,6 +54,13 @@ export function PlaceDetailPage() {
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [reviewError, setReviewError] = useState('');
+  const [reviewFiles, setReviewFiles] = useState<
+    Array<{ id: string; file: File; previewUrl: string }>
+  >([]);
+  const [uploadingReviewImages, setUploadingReviewImages] = useState(false);
+  const [reviewLightboxUrl, setReviewLightboxUrl] = useState<string | null>(
+    null
+  );
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [menuLightboxIndex, setMenuLightboxIndex] = useState<number | null>(
@@ -63,6 +79,23 @@ export function PlaceDetailPage() {
     enabled: Boolean(slug),
   });
 
+  const { data: similarData } = useQuery({
+    queryKey: ['place', slug, 'similar'],
+    queryFn: () => placesApi.getSimilar(slug!),
+    enabled: Boolean(slug),
+  });
+
+  useEffect(() => {
+    const defaultTitle =
+      'Gặp tý không — Khám phá ăn uống, cà phê & vui chơi Hà Nội';
+    if (place?.name) {
+      document.title = `${place.name} — Gặp tý không`;
+    }
+    return () => {
+      document.title = defaultTitle;
+    };
+  }, [place?.name]);
+
   const { data: favData } = useQuery({
     queryKey: ['favorites'],
     queryFn: favoritesApi.list,
@@ -73,31 +106,23 @@ export function PlaceDetailPage() {
     place && favData?.items.some((item) => item.id === place.id)
   );
 
-  const toggleFav = useMutation({
-    mutationFn: () => favoritesApi.toggle(place!.id),
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ['favorites'] });
-      toast.success(
-        res.favorited
-          ? 'Đã thêm vào danh sách yêu thích.'
-          : 'Đã bỏ khỏi danh sách yêu thích.'
-      );
-    },
-    onError: (err: Error) => {
-      toast.error(err.message);
-    },
-  });
+  const toggleFav = useToggleFavorite();
 
   const createReview = useMutation({
-    mutationFn: () =>
+    mutationFn: (uploadedImages: string[]) =>
       reviewsApi.create(place!.id, {
         rating,
         comment,
+        images: uploadedImages,
       }),
     onSuccess: () => {
       setComment('');
       setRating(5);
       setReviewError('');
+      setReviewFiles((prev) => {
+        prev.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+        return [];
+      });
       queryClient.invalidateQueries({ queryKey: ['place', slug] });
       toast.success('Đã đăng đánh giá của bạn!');
     },
@@ -118,13 +143,85 @@ export function PlaceDetailPage() {
     },
   });
 
-  const handleReviewSubmit = (e: FormEvent) => {
+  const addReviewImages = (files: File[]) => {
+    if (files.length === 0) return;
+    const remainingSlots = 5 - reviewFiles.length;
+    if (remainingSlots <= 0) {
+      toast.info('Tối đa 5 ảnh cho mỗi đánh giá.');
+      return;
+    }
+    const accepted = files.slice(0, remainingSlots).map((file, idx) => {
+      const ext = file.type.split('/')[1] || 'png';
+      const normalized = file.name
+        ? file
+        : new File([file], `review-${Date.now()}-${idx}.${ext}`, {
+            type: file.type || 'image/png',
+          });
+      return {
+        id: `${normalized.name}-${Date.now()}-${idx}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        file: normalized,
+        previewUrl: URL.createObjectURL(normalized),
+      };
+    });
+    setReviewFiles((prev) => [...prev, ...accepted]);
+  };
+
+  const handleReviewFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    addReviewImages(files);
+    e.target.value = '';
+  };
+
+  const handleReviewPaste = (e: ClipboardEvent<HTMLFormElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgs = items
+      .filter((i) => i.type.startsWith('image/'))
+      .map((i) => i.getAsFile())
+      .filter((f): f is File => f !== null);
+    if (imgs.length > 0) {
+      e.preventDefault();
+      addReviewImages(imgs);
+    }
+  };
+
+  const handleRemoveReviewFile = (id: string) => {
+    setReviewFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const handleReviewSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!comment.trim()) {
       setReviewError('Vui lòng nhập nhận xét.');
       return;
     }
-    createReview.mutate();
+
+    let uploadedUrls: string[] = [];
+    if (reviewFiles.length > 0) {
+      setUploadingReviewImages(true);
+      try {
+        const res = await Promise.all(
+          reviewFiles.map((item) => uploadApi.uploadImage(item.file))
+        );
+        uploadedUrls = res.map((r) => r.url).filter(Boolean);
+      } catch (err) {
+        setUploadingReviewImages(false);
+        toast.error(
+          err instanceof Error
+            ? `Lỗi tải ảnh đánh giá: ${err.message}`
+            : 'Không thể tải ảnh đánh giá.'
+        );
+        return;
+      }
+      setUploadingReviewImages(false);
+    }
+
+    createReview.mutate(uploadedUrls);
   };
 
   if (isLoading) {
@@ -394,7 +491,12 @@ export function PlaceDetailPage() {
               </h1>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5 rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-600 dark:bg-stone-800 dark:text-stone-300">
+                <Eye className="h-4 w-4 text-amber-600" />
+                {(place.viewCount ?? 0).toLocaleString('vi-VN')} lượt xem
+              </div>
+
               <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                 <Star className="h-5 w-5 fill-current" />
                 <span className="text-lg font-bold">
@@ -408,7 +510,7 @@ export function PlaceDetailPage() {
               {user && (
                 <button
                   type="button"
-                  onClick={() => toggleFav.mutate()}
+                  onClick={() => toggleFav.mutate(place.id)}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-semibold transition ${
                     isFavorited
                       ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-400'
@@ -703,6 +805,7 @@ export function PlaceDetailPage() {
         {user ? (
           <form
             onSubmit={handleReviewSubmit}
+            onPaste={handleReviewPaste}
             className="rounded-2xl border border-stone-200 bg-white p-5 dark:border-stone-800 dark:bg-stone-900"
           >
             <div className="mb-3 flex items-center gap-2">
@@ -727,19 +830,60 @@ export function PlaceDetailPage() {
               rows={3}
               value={comment}
               onChange={(e) => setComment(e.target.value)}
-              placeholder="Chia sẻ trải nghiệm của bạn về đồ uống, món ăn, không gian..."
+              placeholder="Chia sẻ trải nghiệm của bạn về đồ uống, món ăn, không gian... (có thể dán Ctrl+V ảnh trực tiếp)"
               className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm outline-none focus:border-amber-500 dark:border-stone-700 dark:bg-stone-950"
             />
+
+            {reviewFiles.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2.5">
+                {reviewFiles.map((item) => (
+                  <div
+                    key={item.id}
+                    className="relative h-20 w-20 overflow-hidden rounded-xl border border-stone-200 bg-stone-100 dark:border-stone-700 dark:bg-stone-800"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveReviewFile(item.id)}
+                      className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-[11px] font-bold text-white hover:bg-rose-600"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {reviewError && (
               <p className="mt-2 text-xs text-rose-500">{reviewError}</p>
             )}
-            <div className="mt-3 flex justify-end">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200">
+                <Camera className="h-4 w-4 text-amber-600" />
+                Thêm ảnh ({reviewFiles.length}/5)
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleReviewFileChange}
+                  className="hidden"
+                />
+              </label>
+
               <button
                 type="submit"
-                disabled={createReview.isPending}
+                disabled={uploadingReviewImages || createReview.isPending}
                 className="rounded-xl bg-amber-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
               >
-                {createReview.isPending ? 'Đang gửi...' : 'Gửi đánh giá'}
+                {uploadingReviewImages
+                  ? 'Đang tải ảnh...'
+                  : createReview.isPending
+                    ? 'Đang gửi...'
+                    : 'Gửi đánh giá'}
               </button>
             </div>
           </form>
@@ -791,6 +935,25 @@ export function PlaceDetailPage() {
                 <p className="mt-3 text-sm text-stone-700 dark:text-stone-300">
                   {rev.comment}
                 </p>
+                {rev.images && rev.images.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {rev.images.map((imgUrl, imgIdx) => (
+                      <button
+                        key={`${rev.id}-img-${imgIdx}`}
+                        type="button"
+                        onClick={() => setReviewLightboxUrl(imgUrl)}
+                        className="h-20 w-20 overflow-hidden rounded-xl border border-stone-200 transition hover:opacity-90 dark:border-stone-700"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={`Ảnh đánh giá ${imgIdx + 1}`}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ))
           ) : (
@@ -800,6 +963,108 @@ export function PlaceDetailPage() {
           )}
         </div>
       </section>
+
+      {/* Gợi ý cùng vibe */}
+      {similarData && similarData.items.length > 0 && (
+        <section className="mt-10 overflow-hidden rounded-3xl border border-stone-200/80 bg-white/85 p-5 shadow-xs backdrop-blur-xs sm:p-6 dark:border-stone-800 dark:bg-stone-900/85">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight sm:text-xl">
+              <Sparkles className="h-5 w-5 text-amber-500" />
+              Gợi ý cùng vibe
+            </h2>
+            <span className="text-xs text-stone-400">
+              Di chuột để tạm dừng
+            </span>
+          </div>
+
+          {/* Dây đèn trang trí Noel nhẹ nhàng */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 800 26"
+            className="mb-4 h-5 w-full overflow-visible"
+            preserveAspectRatio="none"
+          >
+            <path
+              d="M0 4 Q200 18 400 6 T800 8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              className="text-stone-300 dark:text-stone-700"
+            />
+            {[45, 125, 210, 295, 380, 465, 550, 635, 725].map((cx, i) => {
+              const colors = ['#ef4444', '#facc15', '#22c55e', '#38bdf8'];
+              return (
+                <circle
+                  key={cx}
+                  cx={cx}
+                  cy={i % 2 === 0 ? 12 : 14}
+                  r="4"
+                  fill={colors[i % colors.length]}
+                />
+              );
+            })}
+          </svg>
+
+          <div className="overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_4%,black_96%,transparent)]">
+            <div
+              className={`flex w-max gap-5 py-2 ${
+                similarData.items.length > 1
+                  ? 'animate-marquee-scroll animate-[marqueeScroll_36s_linear_infinite] hover:[animation-play-state:paused]'
+                  : ''
+              }`}
+            >
+              {(similarData.items.length > 1
+                ? [...similarData.items, ...similarData.items]
+                : similarData.items
+              ).map((item, idx) => (
+                <div
+                  key={`${item.id}-${idx}`}
+                  className="flex w-[270px] shrink-0 flex-col pt-3 sm:w-[290px]"
+                >
+                  <PlaceCard
+                    place={item}
+                    isFavorited={Boolean(
+                      favData?.items.some((fav) => fav.id === item.id)
+                    )}
+                    onToggleFavorite={
+                      user
+                        ? (placeId) => toggleFav.mutate(placeId)
+                        : undefined
+                    }
+                  />
+                  {item.matchedVibe && (
+                    <span className="mt-2.5 self-start rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-medium text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300">
+                      {item.matchedVibe}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {reviewLightboxUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+          onClick={() => setReviewLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setReviewLightboxUrl(null)}
+            aria-label="Đóng ảnh đánh giá"
+            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={reviewLightboxUrl}
+            alt="Ảnh đánh giá phóng to"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
+          />
+        </div>
+      )}
     </div>
   );
 }

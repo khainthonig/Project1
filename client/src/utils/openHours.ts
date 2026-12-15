@@ -84,6 +84,15 @@ export function formatOpeningHoursDisplay(
     }
     return openingSlots.trim();
   }
+  const openMins = parseTimeToMinutes(openTime);
+  const closeMins = parseTimeToMinutes(closeTime);
+  if (
+    openMins !== null &&
+    closeMins !== null &&
+    (openMins === closeMins || (openMins === 0 && closeMins === 24 * 60))
+  ) {
+    return 'Mở 24h';
+  }
   if (openTime || closeTime) {
     return `${openTime || '?'} - ${closeTime || '?'}`;
   }

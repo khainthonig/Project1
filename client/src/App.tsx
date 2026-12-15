@@ -5,12 +5,14 @@ import { ToastProvider } from './context/ToastContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { ChatbotWidget } from './components/ChatbotWidget';
+import { FestiveBackground } from './components/FestiveBackground';
 import { HomePage } from './pages/HomePage';
 import { ExplorePage } from './pages/ExplorePage';
 import { PlaceDetailPage } from './pages/PlaceDetailPage';
 import { AuthPage } from './pages/AuthPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { AdminPage } from './pages/AdminPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,9 +29,10 @@ export function App() {
       <AuthProvider>
         <ToastProvider>
           <BrowserRouter>
-          <div className="flex min-h-screen flex-col bg-stone-50 text-stone-900 transition-colors dark:bg-stone-950 dark:text-stone-100">
+          <div className="relative flex min-h-screen flex-col bg-stone-50 text-stone-900 transition-colors dark:bg-stone-950 dark:text-stone-100">
+            <FestiveBackground />
             <Navbar />
-            <main className="flex-1">
+            <main className="relative z-10 flex-1">
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/explore" element={<ExplorePage />} />
@@ -37,6 +40,7 @@ export function App() {
                 <Route path="/auth" element={<AuthPage />} />
                 <Route path="/favorites" element={<FavoritesPage />} />
                 <Route path="/admin" element={<AdminPage />} />
+                <Route path="*" element={<NotFoundPage />} />
               </Routes>
             </main>
             <Footer />

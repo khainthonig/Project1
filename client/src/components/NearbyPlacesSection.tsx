@@ -45,7 +45,7 @@ export function NearbyPlacesSection({
         lat: coords!.lat,
         lng: coords!.lng,
         sort: 'nearest',
-        limit: 4,
+        limit: 3,
       }),
     enabled: Boolean(coords),
     retry: 1,
@@ -164,8 +164,8 @@ export function NearbyPlacesSection({
       )}
 
       {isLoading && (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, idx) => (
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, idx) => (
             <PlaceCardSkeleton key={idx} />
           ))}
         </div>
@@ -178,7 +178,7 @@ export function NearbyPlacesSection({
       )}
 
       {data && data.items.length > 0 && (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {data.items.map((place) => (
             <PlaceCard
               key={place.id}
