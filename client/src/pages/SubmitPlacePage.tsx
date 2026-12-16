@@ -1,6 +1,6 @@
 import { type ChangeEvent, type FormEvent, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -24,6 +24,7 @@ import {
   CATEGORY_LABELS,
   HANOI_WARDS,
 } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { LocationPickerMap } from '../components/LocationPickerMap';
 import { toSlug } from '../utils/excelPlaces';
@@ -89,10 +90,22 @@ function is24HourBranch(branch: BranchDraft): boolean {
 }
 
 export function SubmitPlacePage() {
+  const { slug: editSlug } = useParams<{ slug?: string }>();
+  const isEditMode = Boolean(editSlug);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user, isLoading: authLoading } = useAuth();
   const toast = useToast();
 
+  const { data: editingPlace, isLoading: loadingPlace } = useQuery({
+    queryKey: ['place', editSlug],
+    queryFn: () => placesApi.getBySlug(editSlug!),
+    enabled: isEditMode,
+  });
+
+  const [initializedEditId, setInitializedEditId] = useState<string | null>(
+    null
+  );
   const [name, setName] = useState('');
   const [category, setCategory] = useState<Category>('CAFE');
   const [description, setDescription] = useState('');
@@ -136,6 +149,67 @@ export function SubmitPlacePage() {
     .join('|');
 
   useEffect(() => {
+    if (!isEditMode || !editingPlace) return;
+    if (initializedEditId === editingPlace.id) return;
+
+    setInitializedEditId(editingPlace.id);
+    setName(editingPlace.name);
+    setCategory(editingPlace.category);
+    setDescription(editingPlace.description);
+    setPriceMin(
+      editingPlace.priceMin != null ? String(editingPlace.priceMin) : ''
+    );
+    setPriceMax(
+      editingPlace.priceMax != null ? String(editingPlace.priceMax) : ''
+    );
+    setTagNames(editingPlace.tags?.map((t) => t.name) || []);
+    setSavedUrls({
+      space: editingPlace.images || [],
+      menu: editingPlace.menuImages || [],
+    });
+    setSourceUrl(editingPlace.sourceUrl || '');
+
+    if (editingPlace.branches && editingPlace.branches.length > 0) {
+      setBranches(
+        editingPlace.branches.map((b, idx) => ({
+          localId: b.id || `br-edit-${idx}`,
+          name: b.name || (idx === 0 ? 'Cơ sở chính' : `Cơ sở ${idx + 1}`),
+          district: b.district || HANOI_WARDS[0],
+          address: b.address || '',
+          latitude: b.latitude != null ? String(b.latitude) : '',
+          longitude: b.longitude != null ? String(b.longitude) : '',
+          phone: b.phone || '',
+          openTime: b.openTime || '08:00',
+          closeTime: b.closeTime || '22:00',
+          openingSlots: b.openingSlots || '',
+          coordInput: '',
+        }))
+      );
+    } else {
+      setBranches([
+        {
+          localId: 'br-edit-0',
+          name: 'Cơ sở chính',
+          district: editingPlace.district || HANOI_WARDS[0],
+          address: editingPlace.address || '',
+          latitude:
+            editingPlace.latitude != null ? String(editingPlace.latitude) : '',
+          longitude:
+            editingPlace.longitude != null
+              ? String(editingPlace.longitude)
+              : '',
+          phone: editingPlace.phone || '',
+          openTime: editingPlace.openTime || '08:00',
+          closeTime: editingPlace.closeTime || '22:00',
+          openingSlots: editingPlace.openingSlots || '',
+          coordInput: '',
+        },
+      ]);
+    }
+    setActiveBranchIndex(0);
+  }, [isEditMode, editingPlace, initializedEditId]);
+
+  useEffect(() => {
     const cleanName = name.trim();
     const addresses = branchAddressesKey
       ? branchAddressesKey.split('|')
@@ -151,6 +225,7 @@ export function SubmitPlacePage() {
         const res = await placesApi.checkDuplicate({
           name: cleanName,
           addresses,
+          excludePlaceId: editingPlace?.id,
         });
         if (!cancelled) {
           setDuplicateMatches(res.matches);
@@ -166,7 +241,7 @@ export function SubmitPlacePage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [name, branchAddressesKey]);
+  }, [name, branchAddressesKey, editingPlace?.id]);
 
   const updateActiveBranch = (patch: Partial<BranchDraft>) => {
     setBranches((prev) =>
@@ -356,6 +431,25 @@ export function SubmitPlacePage() {
     },
   });
 
+  const updatePlace = useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: Record<string, unknown>;
+    }) => placesApi.update(id, payload),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ['places'] });
+      queryClient.invalidateQueries({ queryKey: ['place', editSlug] });
+      toast.success('Cập nhật bài địa điểm thành công!');
+      navigate(`/places/${updated.slug}`);
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Không thể cập nhật địa điểm.');
+    },
+  });
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
@@ -407,9 +501,11 @@ export function SubmitPlacePage() {
       }));
       const primary = normalizedBranches[0];
 
-      await createPlace.mutateAsync({
+      const payload = {
         name: name.trim(),
-        slug: toSlug(name.trim()) || `place-${Date.now()}`,
+        ...(isEditMode
+          ? {}
+          : { slug: toSlug(name.trim()) || `place-${Date.now()}` }),
         category,
         district: primary.district,
         address: primary.address,
@@ -427,7 +523,13 @@ export function SubmitPlacePage() {
         images: finalSpaceUrls,
         menuImages: finalMenuUrls,
         sourceUrl: sourceUrl.trim() || null,
-      });
+      };
+
+      if (isEditMode && editingPlace) {
+        await updatePlace.mutateAsync({ id: editingPlace.id, payload });
+      } else {
+        await createPlace.mutateAsync(payload);
+      }
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Lỗi khi tải ảnh hoặc lưu địa điểm.'
@@ -579,18 +681,77 @@ export function SubmitPlacePage() {
     );
   };
 
+  if (isEditMode && (loadingPlace || authLoading)) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 text-center text-sm text-stone-500">
+        Đang tải thông tin địa điểm...
+      </div>
+    );
+  }
+
+  if (isEditMode && !editingPlace) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 text-center">
+        <p className="text-base font-semibold text-stone-700 dark:text-stone-300">
+          Không tìm thấy địa điểm cần chỉnh sửa.
+        </p>
+        <Link
+          to="/explore"
+          className="mt-4 inline-block rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white"
+        >
+          Về trang Khám phá
+        </Link>
+      </div>
+    );
+  }
+
+  const canEditPlace =
+    !isEditMode ||
+    (Boolean(user) &&
+      (user!.role === 'ADMIN' ||
+        Boolean(
+          editingPlace?.createdById &&
+            editingPlace.createdById === user!.id
+        )));
+
+  if (isEditMode && !canEditPlace) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-12">
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-6 text-center dark:border-amber-800 dark:bg-amber-950/30">
+          <h1 className="text-lg font-bold text-amber-900 dark:text-amber-200">
+            Bạn không có quyền chỉnh sửa bài này
+          </h1>
+          <p className="mt-2 text-sm text-amber-800 dark:text-amber-300">
+            Chỉ tài khoản đã đăng bài hoặc Admin mới có thể chỉnh sửa. Các bài do
+            khách chưa đăng nhập góp lên chỉ Admin mới được sửa.
+          </p>
+          <Link
+            to={`/places/${editSlug}`}
+            className="mt-4 inline-block rounded-xl bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-700"
+          >
+            Quay lại trang quán
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="mb-6">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
           <Sparkles className="h-3.5 w-3.5" />
-          Đóng góp cho cộng đồng · Không cần đăng nhập
+          {isEditMode
+            ? 'Chỉnh sửa bài địa điểm của bạn'
+            : 'Đóng góp cho cộng đồng · Không cần đăng nhập'}
         </div>
         <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
-          Góp địa điểm mới
+          {isEditMode ? `Chỉnh sửa: ${editingPlace?.name}` : 'Góp địa điểm mới'}
         </h1>
         <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
-          Chia sẻ quán ăn, cà phê hoặc điểm vui chơi yêu thích của bạn tại Hà Nội.
+          {isEditMode
+            ? 'Cập nhật thông tin, giờ mở cửa, cơ sở hoặc hình ảnh cho bài địa điểm này.'
+            : 'Chia sẻ quán ăn, cà phê hoặc điểm vui chơi yêu thích của bạn tại Hà Nội.'}
         </p>
       </div>
 
@@ -1032,22 +1193,26 @@ export function SubmitPlacePage() {
 
         <div className="flex items-center justify-end gap-3 pt-2">
           <Link
-            to="/explore"
+            to={isEditMode ? `/places/${editSlug}` : '/explore'}
             className="rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
           >
             Hủy
           </Link>
           <button
             type="submit"
-            disabled={uploading || createPlace.isPending}
+            disabled={uploading || createPlace.isPending || updatePlace.isPending}
             className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
             {uploading
               ? 'Đang tải ảnh...'
-              : createPlace.isPending
-                ? 'Đang gửi...'
-                : 'Góp địa điểm'}
+              : isEditMode
+                ? updatePlace.isPending
+                  ? 'Đang lưu...'
+                  : 'Lưu thay đổi'
+                : createPlace.isPending
+                  ? 'Đang gửi...'
+                  : 'Góp địa điểm'}
           </button>
         </div>
       </form>

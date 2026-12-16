@@ -15,6 +15,7 @@ import {
   MapPin,
   Maximize2,
   Navigation,
+  Pencil,
   Phone,
   Share2,
   Sparkles,
@@ -659,6 +660,18 @@ export function PlaceDetailPage() {
                   Xem bài review gốc trên mạng xã hội
                 </a>
               )}
+
+              {user &&
+                (user.role === 'ADMIN' ||
+                  (place.createdById && place.createdById === user.id)) && (
+                  <Link
+                    to={`/places/${place.slug}/edit`}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-semibold text-stone-700 transition hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                  >
+                    <Pencil className="h-4 w-4 text-amber-600" />
+                    Chỉnh sửa bài
+                  </Link>
+                )}
             </div>
 
             {coords && (

@@ -70,6 +70,7 @@ export interface Place {
   avgRating: number;
   reviewCount: number;
   viewCount?: number;
+  createdById?: string | null;
   createdAt?: string;
   branches?: PlaceBranch[];
   tags: Tag[];

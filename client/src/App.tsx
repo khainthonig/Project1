@@ -38,6 +38,7 @@ export function App() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/explore" element={<ExplorePage />} />
                 <Route path="/places/:slug" element={<PlaceDetailPage />} />
+                <Route path="/places/:slug/edit" element={<SubmitPlacePage />} />
                 <Route path="/auth" element={<AuthPage />} />
                 <Route path="/favorites" element={<FavoritesPage />} />
                 <Route path="/submit" element={<SubmitPlacePage />} />

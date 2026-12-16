@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { Category, Prisma } from '@prisma/client';
+import { Category, Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, optionalAuth, requireAdmin, requireAuth } from '../middlewares/auth';
@@ -836,6 +836,7 @@ router.post(
           data: {
             ...fields,
             slug: finalSlug,
+            createdById: req.user?.userId ?? null,
             district: primaryBranch.district,
             address: primaryBranch.address,
             latitude: primaryBranch.latitude,
@@ -868,11 +869,10 @@ router.post(
   }
 );
 
-// PATCH /api/places/:id (Admin)
+// PATCH /api/places/:id (Admin hoặc chủ bài viết đã đăng nhập)
 router.patch(
   '/:id',
   requireAuth,
-  requireAdmin,
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = String(req.params.id);
@@ -884,6 +884,21 @@ router.patch(
       if (!existing) {
         res.status(404).json({ message: 'Không tìm thấy địa điểm.' });
         return;
+      }
+
+      const isAdmin = req.user?.role === Role.ADMIN;
+      const isOwner = Boolean(
+        existing.createdById && existing.createdById === req.user?.userId
+      );
+      if (!isAdmin && !isOwner) {
+        res.status(403).json({
+          message: 'Bạn chỉ có thể chỉnh sửa bài địa điểm do chính mình đăng.',
+        });
+        return;
+      }
+
+      if (!isAdmin) {
+        delete fields.slug;
       }
 
       const primaryBranch =
