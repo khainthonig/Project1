@@ -8,7 +8,10 @@ import { generateGeminiJson } from '../utils/gemini';
 import { haversineDistanceKm } from '../utils/geo';
 import { isPlaceOpenNow } from '../utils/openHours';
 import { aiLimiter, placeCreateLimiter } from '../middlewares/rateLimit';
-import { findDuplicateMatches } from '../utils/duplicateCheck';
+import {
+  findDuplicateMatches,
+  normalizeVietnameseText,
+} from '../utils/duplicateCheck';
 
 const router = Router();
 
@@ -466,48 +469,300 @@ interface SmartSearchResult {
   summary: string;
 }
 
-function parseSmartSearchRuleBased(
-  query: string,
-  availableDistricts: string[]
-): SmartSearchResult {
-  const lower = query.toLowerCase();
-  let category: Category | null = null;
-  if (/(cà phê|ca phe|cafe|coffee|trà|tra)/i.test(lower)) {
-    category = 'CAFE';
-  } else if (/(ăn|an|bún|phở|pho|lẩu|lau|nướng|nuong|cơm|quán ăn)/i.test(lower)) {
-    category = 'FOOD';
-  } else if (/(chơi|choi|hẹn hò|hen ho|vui|chill|tổ hợp)/i.test(lower)) {
-    category = 'ENTERTAINMENT';
-  }
+const HANOI_AREA_ALIASES: Array<{ keywords: string[]; district: string }> = [
+  {
+    keywords: [
+      'ho tay',
+      'tay ho',
+      'quang an',
+      'au co',
+      'trich sai',
+      'xuan dieu',
+      'thuy khue',
+      'lac long quan',
+      'nhat chieu',
+      'tu lien',
+    ],
+    district: 'Phường Tây Hồ',
+  },
+  {
+    keywords: [
+      'ho guom',
+      'bo ho',
+      'pho co',
+      'hoan kiem',
+      'hang dao',
+      'hang ma',
+      'hang dieu',
+      'ly quoc su',
+      'ta hien',
+      'trang tien',
+      'hang khai',
+      'nguyen sieu',
+      'to tich',
+      'bat dan',
+      'hang tre',
+    ],
+    district: 'Phường Hoàn Kiếm',
+  },
+  {
+    keywords: [
+      'cua nam',
+      'ngo van so',
+      'ly thuong kiet',
+      'tran hung dao',
+      'hai ba trung',
+    ],
+    district: 'Phường Cửa Nam',
+  },
+  {
+    keywords: [
+      'nghia tan',
+      'to hieu',
+      'hoang quoc viet',
+      'quan hoa',
+      'nghia do',
+    ],
+    district: 'Phường Nghĩa Đô',
+  },
+  {
+    keywords: [
+      'cau giay',
+      'nguyen khang',
+      'dich vong',
+      'duy tan',
+      'tran thai tong',
+      'chua ha',
+      'tran quoc hoan',
+      'mai dich',
+    ],
+    district: 'Phường Cầu Giấy',
+  },
+  {
+    keywords: ['yen hoa', 'trung hoa', 'tran duy hung', 'nguyen ngoc vu'],
+    district: 'Phường Yên Hòa',
+  },
+  {
+    keywords: [
+      'chua lang',
+      'huynh thuc khang',
+      'lang ha',
+      'nguyen chi thanh',
+      'duong lang',
+    ],
+    district: 'Phường Láng',
+  },
+  {
+    keywords: ['dong da', 'thinh quang', 'thai ha', 'chua boc', 'tay son'],
+    district: 'Phường Đống Đa',
+  },
+  {
+    keywords: ['o cho dua', 'xa dan', 'hao nam', 'hoang cau'],
+    district: 'Phường Ô Chợ Dừa',
+  },
+  {
+    keywords: ['giang vo', 'dao tan', 'kim ma'],
+    district: 'Phường Giảng Võ',
+  },
+  {
+    keywords: ['van mieu', 'quoc tu giam', 'linh quang', 'kham thien'],
+    district: 'Phường Văn Miếu - Quốc Tử Giám',
+  },
+  {
+    keywords: ['ngoc ha', 'van cao', 'lieu giai', 'doi can'],
+    district: 'Phường Ngọc Hà',
+  },
+  {
+    keywords: ['ba dinh', 'phan dinh phung', 'quan thanh', 'hoang dieu'],
+    district: 'Phường Ba Đình',
+  },
+  {
+    keywords: ['xuan la', 'xuan dinh'],
+    district: 'Phường Xuân Đỉnh',
+  },
+  {
+    keywords: ['bach mai', 'le thanh nghi', 'ta quang buu'],
+    district: 'Phường Bạch Mai',
+  },
+  {
+    keywords: ['thanh xuan', 'nguyen trai', 'khuat duy tien', 'le van luong'],
+    district: 'Phường Thanh Xuân',
+  },
+  {
+    keywords: ['ha dong', 'mo lao', 'van quan', 'nguyen van loc'],
+    district: 'Phường Hà Đông',
+  },
+  {
+    keywords: ['my dinh', 'tu liem', 'me tri', 'ham nghi', 'le duc tho'],
+    district: 'Phường Từ Liêm',
+  },
+  {
+    keywords: ['long bien', 'ngoc lam'],
+    district: 'Phường Long Biên',
+  },
+];
 
-  let district: string | null = null;
+function matchDistrictFromText(
+  text: string,
+  availableDistricts: string[]
+): { district: string; matchedPhrase: string } | null {
+  const normText = normalizeVietnameseText(text);
+  if (!normText) return null;
+
   for (const d of availableDistricts) {
-    const shortName = d.replace(/^(Phường|Xã)\s+/i, '').toLowerCase();
-    if (shortName && lower.includes(shortName)) {
-      district = d;
-      break;
+    const shortName = normalizeVietnameseText(
+      d.replace(/^(Phường|Xã)\s+/i, '')
+    );
+    if (shortName && normText.includes(shortName)) {
+      return { district: d, matchedPhrase: shortName };
     }
   }
 
+  for (const entry of HANOI_AREA_ALIASES) {
+    for (const kw of entry.keywords) {
+      if (normText.includes(kw)) {
+        return { district: entry.district, matchedPhrase: kw };
+      }
+    }
+  }
+
+  return null;
+}
+
+const SMART_SEARCH_STOP_WORDS = new Set([
+  'tim',
+  'kiem',
+  'quan',
+  'cho',
+  'dia',
+  'diem',
+  'o',
+  'tai',
+  'quanh',
+  'khu',
+  'vuc',
+  'gan',
+  'day',
+  'toi',
+  'ha',
+  'noi',
+  'hn',
+  'gia',
+  'duoi',
+  'tam',
+  'khoang',
+  'ngon',
+  'dep',
+  'noi',
+  'tieng',
+  'tot',
+  'nhat',
+  're',
+  'di',
+  'choi',
+  'an',
+  'uong',
+  'ca',
+  'phe',
+  'cafe',
+  'coffee',
+  'tra',
+  'vui',
+  'va',
+  'co',
+  'khong',
+  'nao',
+  'nhe',
+]);
+
+function parseSmartSearchRuleBased(
+  query: string,
+  availableDistricts: string[],
+  availableTags: Array<{ slug: string; name: string }> = []
+): SmartSearchResult {
+  const norm = normalizeVietnameseText(query);
+  let category: Category | null = null;
+  if (/(ca phe|cafe|coffee|tra sua|tra chanh|matcha)/i.test(norm)) {
+    category = 'CAFE';
+  } else if (
+    /(an uong|quan an|do an|bun|pho|lau|nuong|com|banh mi|chao|mien|oc|an vat)/i.test(
+      norm
+    )
+  ) {
+    category = 'FOOD';
+  } else if (/(vui choi|giai tri|to hop|photobooth|karaoke|boardgame)/i.test(norm)) {
+    category = 'ENTERTAINMENT';
+  }
+
+  const districtMatch = matchDistrictFromText(query, availableDistricts);
+  const district = districtMatch?.district || null;
+
   let maxPrice: number | null = null;
-  const priceMatch = lower.match(/(?:dưới|duoi|<|tầm|tam|khoảng|khoang)\s*(\d{2,3})\s*k/i);
+  const priceMatch = norm.match(/(?:duoi|tam|khoang)\s*(\d{2,3})\s*k/i);
   if (priceMatch) {
     maxPrice = Number(priceMatch[1]) * 1000;
   }
 
+  let matchedTag: { slug: string; name: string } | null = null;
+  for (const t of availableTags) {
+    const normTag = normalizeVietnameseText(t.name);
+    if (normTag.length >= 2 && norm.includes(normTag)) {
+      matchedTag = t;
+      break;
+    }
+  }
+
+  let sort: SmartSearchFilters['sort'] = 'popular';
+  if (/(gan day|gan toi|gan nhat)/i.test(norm)) {
+    sort = 'nearest';
+  } else if (/(ngon|noi tieng|xin|chat luong|tot nhat)/i.test(norm)) {
+    sort = 'rating';
+  } else if (/(re|sinh vien|binh dan)/i.test(norm)) {
+    sort = 'price_asc';
+  } else if (/(moi nhat|moi mo)/i.test(norm)) {
+    sort = 'newest';
+  }
+
+  // Giữ lại từ khóa thực sự còn dư nếu chưa được thể hiện hết qua bộ lọc
+  let leftover = norm;
+  if (districtMatch?.matchedPhrase) {
+    leftover = leftover.replace(districtMatch.matchedPhrase, ' ');
+  }
+  if (matchedTag) {
+    leftover = leftover.replace(normalizeVietnameseText(matchedTag.name), ' ');
+  }
+  if (priceMatch) {
+    leftover = leftover.replace(priceMatch[0], ' ');
+  }
+  const remainingTokens = leftover
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !SMART_SEARCH_STOP_WORDS.has(tok));
+  const leftoverQuery =
+    remainingTokens.length > 0 ? remainingTokens.join(' ') : null;
+
   const parts: string[] = [];
-  if (category) parts.push(category === 'CAFE' ? 'Cà phê' : category === 'FOOD' ? 'Ăn uống' : 'Vui chơi');
+  if (category) {
+    parts.push(
+      category === 'CAFE'
+        ? 'Cà phê'
+        : category === 'FOOD'
+          ? 'Ăn uống'
+          : 'Vui chơi'
+    );
+  }
   if (district) parts.push(district);
+  if (matchedTag) parts.push(`#${matchedTag.name}`);
   if (maxPrice) parts.push(`Dưới ${Math.round(maxPrice / 1000)}k`);
+  if (leftoverQuery) parts.push(`từ khóa: ${leftoverQuery}`);
 
   return {
     filters: {
-      q: parts.length === 0 ? query : null,
+      q: leftoverQuery,
       category,
       district,
       maxPrice,
-      tag: null,
-      sort: /(gần|ngon|nổi tiếng)/i.test(lower) ? 'rating' : 'popular',
+      tag: matchedTag?.slug || null,
+      sort,
     },
     summary: parts.length > 0 ? parts.join(' · ') : `Tìm kiếm "${query}"`,
   };
@@ -533,7 +788,11 @@ router.post(
       const apiKey = process.env.GEMINI_API_KEY;
 
       if (!apiKey) {
-        const fallback = parseSmartSearchRuleBased(query, availableDistricts);
+        const fallback = parseSmartSearchRuleBased(
+          query,
+          availableDistricts,
+          tags
+        );
         res.json({ ...fallback, engine: 'rule-based' });
         return;
       }
@@ -567,37 +826,76 @@ Trả về ĐÚNG 1 JSON object:
 
       try {
         const { data } = await generateGeminiJson<SmartSearchResult>(apiKey, prompt, 0.1);
-        const validDistrict =
-          data.filters?.district &&
-          availableDistricts.some(
+        let validDistrict: string | null = null;
+        if (data.filters?.district) {
+          const matchedExisting = availableDistricts.find(
             (d) => d.toLowerCase() === data.filters.district!.toLowerCase()
-          )
-            ? availableDistricts.find(
-                (d) => d.toLowerCase() === data.filters.district!.toLowerCase()
-              )!
-            : null;
+          );
+          if (matchedExisting) {
+            validDistrict = matchedExisting;
+          } else if (/^(Phường|Xã)\s+/i.test(data.filters.district)) {
+            validDistrict = data.filters.district.trim();
+          } else {
+            validDistrict =
+              matchDistrictFromText(
+                data.filters.district,
+                availableDistricts
+              )?.district || null;
+          }
+        }
+        if (!validDistrict) {
+          validDistrict =
+            matchDistrictFromText(query, availableDistricts)?.district || null;
+        }
         const validTag =
           data.filters?.tag && tags.some((t) => t.slug === data.filters.tag)
             ? data.filters.tag
             : null;
 
+        const finalCategory = data.filters?.category || null;
+        const finalSummary =
+          data.summary?.trim() ||
+          [
+            finalCategory === 'CAFE'
+              ? 'Cà phê'
+              : finalCategory === 'FOOD'
+                ? 'Ăn uống'
+                : finalCategory === 'ENTERTAINMENT'
+                  ? 'Vui chơi'
+                  : null,
+            validDistrict,
+            data.filters?.q ? `từ khóa: ${data.filters.q}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') ||
+          `Tìm thông minh: "${query}"`;
+
         res.json({
           filters: {
             q: data.filters?.q || null,
-            category: data.filters?.category || null,
+            category: finalCategory,
             district: validDistrict,
             maxPrice:
-              typeof data.filters?.maxPrice === 'number' && data.filters.maxPrice > 0
+              typeof data.filters?.maxPrice === 'number' &&
+              data.filters.maxPrice > 0
                 ? data.filters.maxPrice
                 : null,
             tag: validTag,
             sort: data.filters?.sort || null,
           },
-          summary: data.summary?.trim() || `Tìm thông minh: "${query}"`,
+          summary:
+            validDistrict &&
+            !finalSummary.toLowerCase().includes(validDistrict.toLowerCase())
+              ? `${finalSummary} · ${validDistrict}`
+              : finalSummary,
           engine: 'gemini',
         });
       } catch {
-        const fallback = parseSmartSearchRuleBased(query, availableDistricts);
+        const fallback = parseSmartSearchRuleBased(
+          query,
+          availableDistricts,
+          tags
+        );
         res.json({ ...fallback, engine: 'rule-based' });
       }
     } catch (err) {
