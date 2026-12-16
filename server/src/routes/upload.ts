@@ -2,7 +2,7 @@ import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import { z } from 'zod';
-import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
+import { AuthRequest, optionalAuth, requireAdmin, requireAuth } from '../middlewares/auth';
 import { uploadLimiter } from '../middlewares/rateLimit';
 
 const router = Router();
@@ -76,10 +76,10 @@ function uploadBufferToCloudinary(
   });
 }
 
-// POST /api/upload
+// POST /api/upload (Cho phép cả khách/người dùng đăng bài & admin)
 router.post(
   '/',
-  requireAuth,
+  optionalAuth,
   uploadLimiter,
   upload.single('image'),
   async (req: AuthRequest, res: Response, next: NextFunction) => {

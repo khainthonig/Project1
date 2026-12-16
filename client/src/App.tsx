@@ -12,6 +12,7 @@ import { PlaceDetailPage } from './pages/PlaceDetailPage';
 import { AuthPage } from './pages/AuthPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { AdminPage } from './pages/AdminPage';
+import { SubmitPlacePage } from './pages/SubmitPlacePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 const queryClient = new QueryClient({
@@ -39,6 +40,7 @@ export function App() {
                 <Route path="/places/:slug" element={<PlaceDetailPage />} />
                 <Route path="/auth" element={<AuthPage />} />
                 <Route path="/favorites" element={<FavoritesPage />} />
+                <Route path="/submit" element={<SubmitPlacePage />} />
                 <Route path="/admin" element={<AdminPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>

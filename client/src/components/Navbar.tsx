@@ -5,6 +5,7 @@ import {
   Heart,
   LogOut,
   Moon,
+  PlusCircle,
   ShieldCheck,
   Sun,
   User as UserIcon,
@@ -43,6 +44,10 @@ export function Navbar() {
             <Compass className="h-4 w-4" />
             Khám phá
           </NavLink>
+          <NavLink to="/submit" className={navLinkClass}>
+            <PlusCircle className="h-4 w-4" />
+            Góp quán
+          </NavLink>
           {user && (
             <NavLink to="/favorites" className={navLinkClass}>
               <Heart className="h-4 w-4" />
@@ -58,6 +63,13 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <Link
+            to="/submit"
+            className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 md:hidden"
+          >
+            <PlusCircle className="h-3.5 w-3.5" />
+            Góp quán
+          </Link>
           <button
             type="button"
             onClick={toggleDarkMode}

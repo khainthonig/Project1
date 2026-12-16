@@ -2,12 +2,13 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { Category, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
+import { AuthRequest, optionalAuth, requireAdmin, requireAuth } from '../middlewares/auth';
 import { deleteCloudinaryByUrl } from './upload';
 import { generateGeminiJson } from '../utils/gemini';
 import { haversineDistanceKm } from '../utils/geo';
 import { isPlaceOpenNow } from '../utils/openHours';
-import { aiLimiter } from '../middlewares/rateLimit';
+import { aiLimiter, placeCreateLimiter } from '../middlewares/rateLimit';
+import { findDuplicateMatches } from '../utils/duplicateCheck';
 
 const router = Router();
 
@@ -109,11 +110,40 @@ function calcPointDistanceKm(
   return Math.round(haversineDistanceKm(userLat, userLng, lat, lng) * 100) / 100;
 }
 
+const MAP_PLACE_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  category: true,
+  district: true,
+  address: true,
+  latitude: true,
+  longitude: true,
+  openTime: true,
+  closeTime: true,
+  openingSlots: true,
+  branches: {
+    orderBy: { sortOrder: 'asc' as const },
+    select: {
+      id: true,
+      placeId: true,
+      name: true,
+      district: true,
+      address: true,
+      latitude: true,
+      longitude: true,
+      openTime: true,
+      closeTime: true,
+      openingSlots: true,
+    },
+  },
+} satisfies Prisma.PlaceSelect;
+
 function formatPlaceWithBranches<
   T extends {
     latitude: number | null;
     longitude: number | null;
-    tags: Array<{ tag: unknown }>;
+    tags?: Array<{ tag: unknown }>;
     branches: Array<{
       latitude: number | null;
       longitude: number | null;
@@ -150,7 +180,7 @@ function formatPlaceWithBranches<
     ...place,
     branches,
     distanceKm,
-    tags: place.tags.map((pt) => pt.tag),
+    tags: (place.tags ?? []).map((pt) => pt.tag),
   };
 }
 
@@ -168,13 +198,19 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       lng,
       radiusKm,
       openNow,
+      forMap,
       sort = 'popular',
       page = '1',
       limit = '12',
     } = req.query as Record<string, string | undefined>;
 
+    const isMapMode = forMap === 'true';
     const pageNum = Math.max(1, Number(page) || 1);
-    const limitNum = Math.min(50, Math.max(1, Number(limit) || 12));
+    const maxLimit = isMapMode ? 300 : 50;
+    const limitNum = Math.min(
+      maxLimit,
+      Math.max(1, Number(limit) || (isMapMode ? 300 : 12))
+    );
     const skip = (pageNum - 1) * limitNum;
 
     const userLat = lat !== undefined && lat !== '' ? Number(lat) : NaN;
@@ -281,18 +317,24 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       filterOpenNow ||
       (hasUserCoords && (sort === 'nearest' || !Number.isNaN(maxRadius)))
     ) {
-      const allMatching = await prisma.place.findMany({
-        where,
-        orderBy,
-        include: {
-          tags: {
-            include: { tag: true },
-          },
-          branches: {
-            orderBy: { sortOrder: 'asc' },
-          },
-        },
-      });
+      const allMatching = isMapMode
+        ? await prisma.place.findMany({
+            where,
+            orderBy,
+            select: MAP_PLACE_SELECT,
+          })
+        : await prisma.place.findMany({
+            where,
+            orderBy,
+            include: {
+              tags: {
+                include: { tag: true },
+              },
+              branches: {
+                orderBy: { sortOrder: 'asc' },
+              },
+            },
+          });
 
       let enriched = allMatching.map((place) =>
         formatPlaceWithBranches(place, hasUserCoords, userLat, userLng)
@@ -339,20 +381,28 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     }
 
     const [items, total] = await Promise.all([
-      prisma.place.findMany({
-        where,
-        orderBy,
-        skip,
-        take: limitNum,
-        include: {
-          tags: {
-            include: { tag: true },
-          },
-          branches: {
-            orderBy: { sortOrder: 'asc' },
-          },
-        },
-      }),
+      isMapMode
+        ? prisma.place.findMany({
+            where,
+            orderBy,
+            skip,
+            take: limitNum,
+            select: MAP_PLACE_SELECT,
+          })
+        : prisma.place.findMany({
+            where,
+            orderBy,
+            skip,
+            take: limitNum,
+            include: {
+              tags: {
+                include: { tag: true },
+              },
+              branches: {
+                orderBy: { sortOrder: 'asc' },
+              },
+            },
+          }),
       prisma.place.count({ where }),
     ]);
 
@@ -618,6 +668,70 @@ router.get(
   }
 );
 
+const checkDuplicateSchema = z.object({
+  name: z.string().trim().max(150).optional(),
+  addresses: z.array(z.string().trim().max(300)).optional(),
+  excludePlaceId: z.string().optional(),
+  items: z
+    .array(
+      z.object({
+        name: z.string().trim().max(150),
+        addresses: z.array(z.string().trim().max(300)),
+      })
+    )
+    .max(200)
+    .optional(),
+});
+
+// POST /api/places/check-duplicate (Public/Admin)
+router.post(
+  '/check-duplicate',
+  optionalAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const payload = checkDuplicateSchema.parse(req.body);
+      const existingPlaces = await prisma.place.findMany({
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          address: true,
+          district: true,
+          branches: {
+            select: {
+              name: true,
+              address: true,
+              district: true,
+            },
+          },
+        },
+      });
+
+      if (payload.items) {
+        const results = payload.items.map((item) => ({
+          matches: findDuplicateMatches(
+            item.name,
+            item.addresses,
+            existingPlaces
+          ),
+        }));
+        res.json({ results });
+        return;
+      }
+
+      const matches = findDuplicateMatches(
+        payload.name || '',
+        payload.addresses || [],
+        existingPlaces,
+        payload.excludePlaceId
+      );
+      res.json({ matches });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // GET /api/places/:slug
 router.get('/:slug', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -662,23 +776,27 @@ router.get('/:slug', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
-// POST /api/places (Admin)
+// POST /api/places (Cho phép cả khách/người dùng đăng bài & admin)
 router.post(
   '/',
-  requireAuth,
-  requireAdmin,
+  optionalAuth,
+  placeCreateLimiter,
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const { tagSlugs, tagNames, branches, ...fields } = placeBodySchema.parse(
         req.body
       );
 
+      let finalSlug = fields.slug;
       const existing = await prisma.place.findUnique({
-        where: { slug: fields.slug },
+        where: { slug: finalSlug },
       });
       if (existing) {
-        res.status(409).json({ message: 'Slug địa điểm đã tồn tại.' });
-        return;
+        if (req.user?.role === 'ADMIN') {
+          res.status(409).json({ message: 'Slug địa điểm đã tồn tại.' });
+          return;
+        }
+        finalSlug = `${finalSlug}-${Math.random().toString(36).slice(2, 6)}`;
       }
 
       const normalizedBranches =
@@ -717,6 +835,7 @@ router.post(
         return tx.place.create({
           data: {
             ...fields,
+            slug: finalSlug,
             district: primaryBranch.district,
             address: primaryBranch.address,
             latitude: primaryBranch.latitude,

@@ -17,10 +17,10 @@
 @keyframes stickerFloat {
   0%,
   100% {
-    transform: translateY(0px) rotate(-4deg) scale(1);
+    transform: translateY(0px) rotate(-6deg) scale(1);
   }
   50% {
-    transform: translateY(-4px) rotate(5deg) scale(1.06);
+    transform: translateY(-6px) rotate(6deg) scale(1.08);
   }
 }
 
@@ -29,15 +29,40 @@
     transform: translate3d(0, -10vh, 0) rotate(0deg);
     opacity: 0;
   }
-  10% {
-    opacity: 0.75;
+  12% {
+    opacity: 0.9;
   }
-  90% {
-    opacity: 0.75;
+  50% {
+    transform: translate3d(28px, 50vh, 0) rotate(180deg);
+  }
+  88% {
+    opacity: 0.85;
   }
   100% {
-    transform: translate3d(24px, 108vh, 0) rotate(360deg);
+    transform: translate3d(-16px, 108vh, 0) rotate(360deg);
     opacity: 0;
+  }
+}
+
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes auroraFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.08);
   }
 }
 
@@ -53,6 +78,8 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-festive-sticker,
   .animate-snow-fall,
+  .animate-twinkle,
+  .animate-aurora-float,
   .animate-marquee-scroll {
     animation: none !important;
   }

@@ -1,7 +1,8 @@
-import { type ChangeEvent, type FormEvent, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Download,
   FileSpreadsheet,
   MapPin,
@@ -22,6 +23,7 @@ import {
   placesApi,
   reviewsApi,
   uploadApi,
+  type DuplicatePlaceMatch,
 } from '../services/api';
 import {
   type Category,
@@ -135,10 +137,59 @@ export function AdminPage() {
   const [rawCaption, setRawCaption] = useState('');
   const [uploading, setUploading] = useState(false);
   const [excelPreview, setExcelPreview] = useState<ParsedExcelPlace[]>([]);
+  const [excelDuplicates, setExcelDuplicates] = useState<
+    Record<string, DuplicatePlaceMatch[]>
+  >({});
+  const [skippedExcelKeys, setSkippedExcelKeys] = useState<Set<string>>(
+    new Set()
+  );
   const [importingExcel, setImportingExcel] = useState(false);
+  const [duplicateMatches, setDuplicateMatches] = useState<
+    DuplicatePlaceMatch[]
+  >([]);
   const [confirmDeletePlace, setConfirmDeletePlace] = useState<Place | null>(
     null
   );
+
+  const branchAddressesKey = branches
+    .map((b) => b.address.trim())
+    .filter((a) => a.length >= 5)
+    .join('|');
+
+  useEffect(() => {
+    const cleanName = name.trim();
+    const addresses = branchAddressesKey
+      ? branchAddressesKey.split('|')
+      : [];
+
+    if (cleanName.length < 2 || addresses.length === 0) {
+      setDuplicateMatches([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await placesApi.checkDuplicate({
+          name: cleanName,
+          addresses,
+          excludePlaceId: editingId || undefined,
+        });
+        if (!cancelled) {
+          setDuplicateMatches(res.matches);
+        }
+      } catch {
+        if (!cancelled) {
+          setDuplicateMatches([]);
+        }
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [name, branchAddressesKey, editingId]);
 
   const safeBranchIndex =
     activeBranchIndex < branches.length ? activeBranchIndex : 0;
@@ -419,9 +470,36 @@ export function AdminPage() {
         return;
       }
       setExcelPreview(parsed);
-      const validCount = parsed.filter((p) => p.errors.length === 0).length;
+      let dupMap: Record<string, DuplicatePlaceMatch[]> = {};
+      const autoSkipped = new Set<string>();
+      try {
+        const dupRes = await placesApi.checkDuplicateBatch(
+          parsed.map((p) => ({
+            name: p.name,
+            addresses: p.branches.map((b) => b.address),
+          }))
+        );
+        parsed.forEach((p, idx) => {
+          const matches = dupRes.results[idx]?.matches || [];
+          if (matches.length > 0) {
+            dupMap[p.key] = matches;
+            autoSkipped.add(p.key);
+          }
+        });
+      } catch {
+        dupMap = {};
+      }
+      setExcelDuplicates(dupMap);
+      setSkippedExcelKeys(autoSkipped);
+
+      const validCount = parsed.filter(
+        (p) => p.errors.length === 0 && !autoSkipped.has(p.key)
+      ).length;
+      const dupCount = autoSkipped.size;
       toast.success(
-        `Đã đọc ${parsed.length} địa điểm từ Excel (${validCount} hợp lệ). Hãy kiểm tra lại trước khi import.`
+        dupCount > 0
+          ? `Đã đọc ${parsed.length} địa điểm từ Excel (${validCount} mới, ${dupCount} nghi trùng với quán đã có).`
+          : `Đã đọc ${parsed.length} địa điểm từ Excel (${validCount} hợp lệ). Hãy kiểm tra lại trước khi import.`
       );
     } catch (err) {
       toast.error(
@@ -464,8 +542,19 @@ export function AdminPage() {
     );
   };
 
+  const toggleSkipExcelRow = (key: string) => {
+    setSkippedExcelKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const handleImportValidExcel = async () => {
-    const validItems = excelPreview.filter((item) => item.errors.length === 0);
+    const validItems = excelPreview.filter(
+      (item) => item.errors.length === 0 && !skippedExcelKeys.has(item.key)
+    );
     if (validItems.length === 0) {
       toast.error('Không có dòng hợp lệ nào để import.');
       return;
@@ -476,7 +565,7 @@ export function AdminPage() {
     const remaining: ParsedExcelPlace[] = [];
 
     for (const item of excelPreview) {
-      if (item.errors.length > 0) {
+      if (item.errors.length > 0 || skippedExcelKeys.has(item.key)) {
         remaining.push(item);
         continue;
       }
@@ -1162,8 +1251,23 @@ export function AdminPage() {
                   <p className="text-xs font-semibold text-stone-700 dark:text-stone-300">
                     Xem trước: {excelPreview.length} quán (
                     <span className="text-emerald-600">
-                      {excelPreview.filter((i) => i.errors.length === 0).length} hợp lệ
+                      {
+                        excelPreview.filter(
+                          (i) =>
+                            i.errors.length === 0 &&
+                            !skippedExcelKeys.has(i.key)
+                        ).length
+                      }{' '}
+                      sẽ import
                     </span>
+                    {Object.keys(excelDuplicates).length > 0 && (
+                      <>
+                        {' · '}
+                        <span className="text-amber-600">
+                          {Object.keys(excelDuplicates).length} nghi trùng
+                        </span>
+                      </>
+                    )}
                     {excelPreview.some((i) => i.errors.length > 0) && (
                       <>
                         {' · '}
@@ -1177,7 +1281,11 @@ export function AdminPage() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setExcelPreview([])}
+                      onClick={() => {
+                        setExcelPreview([]);
+                        setExcelDuplicates({});
+                        setSkippedExcelKeys(new Set());
+                      }}
                       className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-300"
                     >
                       Đóng bảng
@@ -1186,14 +1294,23 @@ export function AdminPage() {
                       type="button"
                       disabled={
                         importingExcel ||
-                        excelPreview.every((i) => i.errors.length > 0)
+                        excelPreview.every(
+                          (i) =>
+                            i.errors.length > 0 || skippedExcelKeys.has(i.key)
+                        )
                       }
                       onClick={handleImportValidExcel}
                       className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
                     >
                       {importingExcel
                         ? 'Đang import...'
-                        : `Import ${excelPreview.filter((i) => i.errors.length === 0).length} quán hợp lệ`}
+                        : `Import ${
+                            excelPreview.filter(
+                              (i) =>
+                                i.errors.length === 0 &&
+                                !skippedExcelKeys.has(i.key)
+                            ).length
+                          } quán đã chọn`}
                     </button>
                   </div>
                 </div>
@@ -1235,24 +1352,58 @@ export function AdminPage() {
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            {item.errors.length === 0 ? (
-                              <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                Hợp lệ
-                              </span>
-                            ) : (
+                            {item.errors.length > 0 ? (
                               <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
                                 {item.errors.join('; ')}
+                              </span>
+                            ) : excelDuplicates[item.key]?.length ? (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {skippedExcelKeys.has(item.key)
+                                    ? 'Đã bỏ qua (nghi trùng)'
+                                    : 'Vẫn import (nghi trùng)'}
+                                </span>
+                                <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                                  Giống:{' '}
+                                  <Link
+                                    to={`/places/${excelDuplicates[item.key][0].slug}`}
+                                    target="_blank"
+                                    className="underline hover:text-amber-900"
+                                  >
+                                    {excelDuplicates[item.key][0].name}
+                                  </Link>{' '}
+                                  ({excelDuplicates[item.key][0].address})
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                Hợp lệ
                               </span>
                             )}
                           </td>
                           <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleLoadExcelRowToForm(item)}
-                              className="rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:text-stone-200"
-                            >
-                              Đưa vào form
-                            </button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              {item.errors.length === 0 &&
+                                excelDuplicates[item.key]?.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSkipExcelRow(item.key)}
+                                    className="rounded-lg border border-amber-300 px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300"
+                                  >
+                                    {skippedExcelKeys.has(item.key)
+                                      ? 'Vẫn import'
+                                      : 'Bỏ qua'}
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => handleLoadExcelRowToForm(item)}
+                                className="rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:text-stone-200"
+                              >
+                                Đưa vào form
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2011,6 +2162,44 @@ export function AdminPage() {
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm outline-none dark:border-stone-700 dark:bg-stone-950"
               />
             </div>
+
+            {duplicateMatches.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="space-y-1.5">
+                    <p className="font-semibold">
+                      Cảnh báo: Địa điểm này có thể đã tồn tại trong hệ thống
+                      (trùng tên và địa chỉ):
+                    </p>
+                    <ul className="space-y-1">
+                      {duplicateMatches.map((m) => (
+                        <li key={m.id} className="flex flex-wrap items-center gap-1.5">
+                          <Link
+                            to={`/places/${m.slug}`}
+                            target="_blank"
+                            className="font-semibold underline hover:text-amber-700 dark:hover:text-amber-100"
+                          >
+                            {m.name}
+                          </Link>
+                          <span>
+                            — {m.address} ({m.district})
+                            {m.matchedBranchName
+                              ? ` · Cơ sở: ${m.matchedBranchName}`
+                              : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      Nếu đây là cơ sở mới của quán cũ, bạn nên mở quán cũ để
+                      chỉnh sửa và bấm &quot;+ Thêm cơ sở&quot;. Nếu vẫn là quán
+                      khác, bạn vẫn có thể bấm lưu bình thường.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center gap-3">
               <button

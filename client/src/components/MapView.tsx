@@ -18,11 +18,14 @@ const TILE_LAYERS = {
     url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
     attribution:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    subdomains: undefined,
+    maxZoom: 19,
   },
   satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution:
-      'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+    url: 'https://mt{s}.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}',
+    attribution: '&copy; Google Maps',
+    subdomains: ['0', '1', '2', '3'],
+    maxZoom: 20,
   },
 } as const;
 
@@ -35,7 +38,7 @@ export function MapView({
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const tileLayerRef = useRef<L.LayerGroup | null>(null);
   const userLayerRef = useRef<L.LayerGroup | null>(null);
   const watchIdRef = useRef<number | null>(null);
 
@@ -53,11 +56,13 @@ export function MapView({
     const map = L.map(containerRef.current).setView(HANOI_CENTER, 13);
     mapRef.current = map;
 
-    const initialLayer = L.tileLayer(TILE_LAYERS.street.url, {
-      attribution: TILE_LAYERS.street.attribution,
-      maxZoom: 18,
-    }).addTo(map);
-    tileLayerRef.current = initialLayer;
+    const baseGroup = L.layerGroup([
+      L.tileLayer(TILE_LAYERS.street.url, {
+        attribution: TILE_LAYERS.street.attribution,
+        maxZoom: 18,
+      }),
+    ]).addTo(map);
+    tileLayerRef.current = baseGroup;
     userLayerRef.current = L.layerGroup().addTo(map);
 
     return () => {
@@ -71,7 +76,7 @@ export function MapView({
     };
   }, []);
 
-  // Chuyển đổi giữa Bản đồ Esri Street và Vệ tinh Esri
+  // Chuyển đổi giữa Bản đồ đường phố (OSM) và Vệ tinh (Google Hybrid)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -81,10 +86,12 @@ export function MapView({
     }
 
     const cfg = TILE_LAYERS[mapStyle];
-    tileLayerRef.current = L.tileLayer(cfg.url, {
+    const layer = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
-      maxZoom: 18,
-    }).addTo(map);
+      maxZoom: cfg.maxZoom,
+      ...(cfg.subdomains ? { subdomains: [...cfg.subdomains] } : {}),
+    });
+    tileLayerRef.current = L.layerGroup([layer]).addTo(map);
   }, [mapStyle]);
 
   // Cập nhật các điểm ghim địa điểm

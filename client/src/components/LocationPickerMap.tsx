@@ -15,10 +15,14 @@ const TILE_LAYERS = {
     url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
     attribution:
       '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    subdomains: undefined,
+    maxZoom: 19,
   },
   satellite: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri',
+    url: 'https://mt{s}.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}',
+    attribution: '&copy; Google Maps',
+    subdomains: ['0', '1', '2', '3'],
+    maxZoom: 20,
   },
 } as const;
 
@@ -29,7 +33,7 @@ export function LocationPickerMap({
 }: LocationPickerMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const tileLayerRef = useRef<L.LayerGroup | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -50,10 +54,12 @@ export function LocationPickerMap({
     );
     mapRef.current = map;
 
-    tileLayerRef.current = L.tileLayer(TILE_LAYERS.street.url, {
-      attribution: TILE_LAYERS.street.attribution,
-      maxZoom: 18,
-    }).addTo(map);
+    tileLayerRef.current = L.layerGroup([
+      L.tileLayer(TILE_LAYERS.street.url, {
+        attribution: TILE_LAYERS.street.attribution,
+        maxZoom: 18,
+      }),
+    ]).addTo(map);
 
     map.getContainer().style.cursor = 'crosshair';
     map.on('click', (e: L.LeafletMouseEvent) => {
@@ -76,10 +82,12 @@ export function LocationPickerMap({
 
     tileLayerRef.current?.remove();
     const cfg = TILE_LAYERS[mapStyle];
-    tileLayerRef.current = L.tileLayer(cfg.url, {
+    const layer = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
-      maxZoom: 18,
-    }).addTo(map);
+      maxZoom: cfg.maxZoom,
+      ...(cfg.subdomains ? { subdomains: [...cfg.subdomains] } : {}),
+    });
+    tileLayerRef.current = L.layerGroup([layer]).addTo(map);
   }, [mapStyle]);
 
   useEffect(() => {

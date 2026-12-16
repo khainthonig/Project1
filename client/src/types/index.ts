@@ -88,6 +88,7 @@ export interface PlacesQueryParams {
   lng?: number;
   radiusKm?: string;
   openNow?: boolean | '';
+  forMap?: boolean;
   sort?: 'popular' | 'rating' | 'newest' | 'price_asc' | 'nearest' | 'views';
   page?: number;
   limit?: number;

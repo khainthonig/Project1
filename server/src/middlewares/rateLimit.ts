@@ -37,7 +37,7 @@ export const aiLimiter = createLimiter(
   'Bạn đã gửi quá nhiều yêu cầu AI, vui lòng thử lại sau ít phút.'
 );
 
-// Giới hạn upload ảnh lên Cloudinary (Admin: 100 ảnh / 15 phút, User thường: 30 ảnh / 15 phút)
+// Giới hạn upload ảnh lên Cloudinary (Admin: 100 ảnh / 15 phút, User/Khách: 30 ảnh / 15 phút)
 export const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: (req) =>
@@ -46,5 +46,17 @@ export const uploadLimiter = rateLimit({
   legacyHeaders: false,
   message: {
     message: 'Bạn đã tải lên quá nhiều ảnh, vui lòng thử lại sau ít phút.',
+  },
+});
+
+// Giới hạn tạo địa điểm công khai (Admin không bị chặn thấp, User/Khách: 10 quán / 15 phút)
+export const placeCreateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: (req) =>
+    (req as AuthRequest).user?.role === Role.ADMIN ? 200 : 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    message: 'Bạn đã đăng quá nhiều địa điểm liên tiếp, vui lòng thử lại sau ít phút.',
   },
 });

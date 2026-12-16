@@ -113,7 +113,33 @@ export const placesApi = {
     request<{ message: string }>(`/places/${id}`, {
       method: 'DELETE',
     }),
+  checkDuplicate: (payload: {
+    name: string;
+    addresses: string[];
+    excludePlaceId?: string;
+  }) =>
+    request<{ matches: DuplicatePlaceMatch[] }>('/places/check-duplicate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  checkDuplicateBatch: (items: Array<{ name: string; addresses: string[] }>) =>
+    request<{ results: Array<{ matches: DuplicatePlaceMatch[] }> }>(
+      '/places/check-duplicate',
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }
+    ),
 };
+
+export interface DuplicatePlaceMatch {
+  id: string;
+  name: string;
+  slug: string;
+  address: string;
+  district: string;
+  matchedBranchName?: string;
+}
 
 export const reviewsApi = {
   create: (

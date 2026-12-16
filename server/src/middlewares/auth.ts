@@ -40,6 +40,24 @@ export function requireAuth(
   }
 }
 
+export function optionalAuth(
+  req: AuthRequest,
+  _res: Response,
+  next: NextFunction
+): void {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    try {
+      const decoded = jwt.verify(token, getJwtSecret()) as AuthUser;
+      req.user = decoded;
+    } catch {
+      // Token hết hạn hoặc không hợp lệ -> coi như khách chưa đăng nhập
+    }
+  }
+  next();
+}
+
 export function requireAdmin(
   req: AuthRequest,
   res: Response,

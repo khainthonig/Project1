@@ -113,6 +113,7 @@ export function ExplorePage() {
       sort,
       page,
     ],
+    enabled: viewMode === 'grid',
     queryFn: () =>
       placesApi.list({
         q,
@@ -127,6 +128,44 @@ export function ExplorePage() {
         sort,
         page,
         limit: 12,
+      }),
+    retry: 1,
+  });
+
+  const {
+    data: mapData,
+    isLoading: isMapLoading,
+    isError: isMapError,
+  } = useQuery({
+    queryKey: [
+      'places',
+      'map',
+      q,
+      category,
+      district,
+      tag,
+      maxPrice,
+      radiusKm,
+      openNow,
+      userCoords?.lat,
+      userCoords?.lng,
+      sort,
+    ],
+    enabled: viewMode === 'map',
+    queryFn: () =>
+      placesApi.list({
+        q,
+        category,
+        district,
+        tag,
+        maxPrice,
+        radiusKm: userCoords ? radiusKm : undefined,
+        openNow: openNow ? true : undefined,
+        lat: userCoords?.lat,
+        lng: userCoords?.lng,
+        sort,
+        forMap: true,
+        limit: 300,
       }),
     retry: 1,
   });
@@ -476,31 +515,44 @@ export function ExplorePage() {
       )}
 
       {/* Results */}
-      {isLoading && (
+      {viewMode === 'grid' && isLoading && (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 8 }).map((_, i) => (
+          {Array.from({ length: 6 }).map((_, i) => (
             <PlaceCardSkeleton key={i} />
           ))}
         </div>
       )}
 
-      {isError && (
+      {viewMode === 'map' && isMapLoading && (
+        <div className="h-[480px] animate-pulse rounded-2xl border border-stone-200 bg-stone-200 dark:border-stone-800 dark:bg-stone-800" />
+      )}
+
+      {((viewMode === 'grid' && isError) || (viewMode === 'map' && isMapError)) && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
           Không thể tải dữ liệu từ server. Vui lòng đảm bảo backend đang chạy và
           đã kết nối Database Supabase.
         </div>
       )}
 
-      {data && viewMode === 'map' && (
-        <MapView
-          places={data.items}
-          onUserLocationChange={(coords) => {
-            setUserCoords(coords);
-            if (coords && sort !== 'nearest') {
-              updateParam('sort', 'nearest');
-            }
-          }}
-        />
+      {mapData && viewMode === 'map' && (
+        <div className="space-y-2.5">
+          <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+            Đang hiển thị{' '}
+            <span className="font-bold text-amber-600 dark:text-amber-400">
+              {mapData.items.length}
+            </span>{' '}
+            địa điểm khớp bộ lọc trên bản đồ
+          </p>
+          <MapView
+            places={mapData.items}
+            onUserLocationChange={(coords) => {
+              setUserCoords(coords);
+              if (coords && sort !== 'nearest') {
+                updateParam('sort', 'nearest');
+              }
+            }}
+          />
+        </div>
       )}
 
       {data && viewMode === 'grid' && (
