@@ -476,7 +476,7 @@ export function PlaceDetailPage() {
               src={mainImage}
               alt={`${place.name} - ảnh ${safeIndex + 1}`}
               onClick={(e) => e.stopPropagation()}
-              className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
+              className="h-[88vh] w-[90vw] rounded-xl object-contain"
             />
           </div>
         )}
@@ -783,7 +783,7 @@ export function PlaceDetailPage() {
                 src={place.menuImages[menuLightboxIndex]}
                 alt={`${place.name} menu ${menuLightboxIndex + 1}`}
                 onClick={(e) => e.stopPropagation()}
-                className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
+                className="h-[88vh] w-[90vw] rounded-xl object-contain"
               />
             </div>
           )}

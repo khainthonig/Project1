@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   MapPin,
@@ -58,12 +60,29 @@ const SUGGESTED_HASHTAGS = [
 
 type AdminTab = 'places' | 'reviews' | 'users';
 type ImageGroup = 'space' | 'menu';
-type PendingImageItem = { id: string; file: File; previewUrl: string };
+type GalleryImageItem =
+  | { id: string; kind: 'pending'; file: File; previewUrl: string }
+  | { id: string; kind: 'saved'; url: string };
 type DragImageState = {
   group: ImageGroup;
-  kind: 'pending' | 'saved';
-  idOrUrl: string;
+  id: string;
 };
+
+function makeSavedGalleryItems(urls: string[]): GalleryImageItem[] {
+  return urls.map((url, idx) => ({
+    id: `saved-${idx}-${url}`,
+    kind: 'saved' as const,
+    url,
+  }));
+}
+
+function revokeGalleryUrls(items: GalleryImageItem[]) {
+  items.forEach((item) => {
+    if (item.kind === 'pending') {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+  });
+}
 
 interface BranchDraft {
   localId: string;
@@ -120,18 +139,17 @@ export function AdminPage() {
     space: '',
     menu: '',
   });
-  const [savedUrls, setSavedUrls] = useState<Record<ImageGroup, string[]>>({
-    space: [],
-    menu: [],
-  });
-  const [pendingFiles, setPendingFiles] = useState<
-    Record<ImageGroup, PendingImageItem[]>
-  >({
+  const [gallery, setGallery] = useState<Record<ImageGroup, GalleryImageItem[]>>({
     space: [],
     menu: [],
   });
   const [dragState, setDragState] = useState<DragImageState | null>(null);
   const [dragOverGroup, setDragOverGroup] = useState<ImageGroup | null>(null);
+  const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
+  const [previewLightbox, setPreviewLightbox] = useState<{
+    images: Array<{ src: string; label: string }>;
+    index: number;
+  } | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
   const [geocoding, setGeocoding] = useState(false);
   const [rawCaption, setRawCaption] = useState('');
@@ -261,13 +279,12 @@ export function AdminPage() {
     setTagInput('');
     setBranches([createEmptyBranch(1)]);
     setActiveBranchIndex(0);
-    setSavedUrls({ space: [], menu: [] });
-    setUrlInputs({ space: '', menu: '' });
-    setPendingFiles((prev) => {
-      prev.space.forEach((p) => URL.revokeObjectURL(p.previewUrl));
-      prev.menu.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    setGallery((prev) => {
+      revokeGalleryUrls(prev.space);
+      revokeGalleryUrls(prev.menu);
       return { space: [], menu: [] };
     });
+    setUrlInputs({ space: '', menu: '' });
     setSourceUrl('');
     setRawCaption('');
   };
@@ -341,16 +358,15 @@ export function AdminPage() {
       ]);
     }
     setActiveBranchIndex(0);
-    setSavedUrls({
-      space: place.images || [],
-      menu: place.menuImages || [],
+    setGallery((prev) => {
+      revokeGalleryUrls(prev.space);
+      revokeGalleryUrls(prev.menu);
+      return {
+        space: makeSavedGalleryItems(place.images || []),
+        menu: makeSavedGalleryItems(place.menuImages || []),
+      };
     });
     setUrlInputs({ space: '', menu: '' });
-    setPendingFiles((prev) => {
-      prev.space.forEach((p) => URL.revokeObjectURL(p.previewUrl));
-      prev.menu.forEach((p) => URL.revokeObjectURL(p.previewUrl));
-      return { space: [], menu: [] };
-    });
     setSourceUrl(place.sourceUrl || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -516,9 +532,13 @@ export function AdminPage() {
     setDescription(item.description);
     setPriceMin(String(item.priceMin));
     setPriceMax(String(item.priceMax));
-    setSavedUrls({
-      space: item.images,
-      menu: item.menuImages,
+    setGallery((prev) => {
+      revokeGalleryUrls(prev.space);
+      revokeGalleryUrls(prev.menu);
+      return {
+        space: makeSavedGalleryItems(item.images),
+        menu: makeSavedGalleryItems(item.menuImages),
+      };
     });
     setSourceUrl(item.sourceUrl || '');
     setBranches(
@@ -613,6 +633,19 @@ export function AdminPage() {
     }
   };
 
+  const openGroupPreview = (group: ImageGroup, clickedIndex: number) => {
+    const items = gallery[group].map((item, idx) =>
+      item.kind === 'pending'
+        ? { src: item.previewUrl, label: item.file.name || 'Ảnh vừa dán' }
+        : { src: item.url, label: `Ảnh ${idx + 1}` }
+    );
+    if (items.length === 0) return;
+    setPreviewLightbox({
+      images: items,
+      index: Math.max(0, Math.min(clickedIndex, items.length - 1)),
+    });
+  };
+
   const addFilesToPending = (
     group: ImageGroup,
     files: File[],
@@ -620,7 +653,7 @@ export function AdminPage() {
   ) => {
     if (files.length === 0) return;
 
-    const nextItems: PendingImageItem[] = files.map((file, idx) => {
+    const nextItems: GalleryImageItem[] = files.map((file, idx) => {
       const ext = file.type.split('/')[1] || 'png';
       const normalizedFile = file.name
         ? file
@@ -631,12 +664,13 @@ export function AdminPage() {
         id: `${normalizedFile.name}-${normalizedFile.size}-${Date.now()}-${Math.random()
           .toString(36)
           .slice(2, 7)}`,
+        kind: 'pending' as const,
         file: normalizedFile,
         previewUrl: URL.createObjectURL(normalizedFile),
       };
     });
 
-    setPendingFiles((prev) => ({
+    setGallery((prev) => ({
       ...prev,
       [group]: [...prev[group], ...nextItems],
     }));
@@ -671,73 +705,93 @@ export function AdminPage() {
     }
   };
 
-  const handleRemovePendingFile = (group: ImageGroup, id: string) => {
-    setPendingFiles((prev) => {
-      const target = prev[group].find((item) => item.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
-      return {
-        ...prev,
-        [group]: prev[group].filter((item) => item.id !== id),
-      };
-    });
+  const handleRemoveGalleryItem = (group: ImageGroup, id: string) => {
+    const target = gallery[group].find((item) => item.id === id);
+    if (!target) return;
+
+    if (target.kind === 'pending') {
+      URL.revokeObjectURL(target.previewUrl);
+    } else {
+      toast.info(
+        editingId
+          ? 'Đã gỡ ảnh khỏi danh sách (ảnh trên Cloudinary sẽ được dọn khi bạn bấm Lưu thay đổi).'
+          : 'Đã gỡ ảnh khỏi danh sách.'
+      );
+    }
+
+    setGallery((prev) => ({
+      ...prev,
+      [group]: prev[group].filter((item) => item.id !== id),
+    }));
   };
 
   const handleAddImageUrl = (group: ImageGroup) => {
     const trimmed = urlInputs[group].trim();
     if (!trimmed) return;
-    setSavedUrls((prev) => {
-      if (prev[group].includes(trimmed)) return prev;
-      return { ...prev, [group]: [...prev[group], trimmed] };
+    setGallery((prev) => {
+      if (
+        prev[group].some((item) => item.kind === 'saved' && item.url === trimmed)
+      ) {
+        return prev;
+      }
+      const nextItem: GalleryImageItem = {
+        id: `saved-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        kind: 'saved',
+        url: trimmed,
+      };
+      return { ...prev, [group]: [...prev[group], nextItem] };
     });
     setUrlInputs((prev) => ({ ...prev, [group]: '' }));
-  };
-
-  const handleRemoveImageUrl = (group: ImageGroup, urlToRemove: string) => {
-    setSavedUrls((prev) => ({
-      ...prev,
-      [group]: prev[group].filter((item) => item !== urlToRemove),
-    }));
-    toast.info(
-      editingId
-        ? 'Đã gỡ ảnh khỏi danh sách (ảnh trên Cloudinary sẽ được dọn khi bạn bấm Lưu thay đổi).'
-        : 'Đã gỡ ảnh khỏi danh sách.'
-    );
   };
 
   const moveImageBetweenGroups = (
     fromGroup: ImageGroup,
     toGroup: ImageGroup,
-    kind: 'pending' | 'saved',
-    idOrUrl: string
+    itemId: string,
+    targetIndex?: number
   ) => {
     if (fromGroup === toGroup) return;
 
-    if (kind === 'pending') {
-      setPendingFiles((prev) => {
-        const target = prev[fromGroup].find((item) => item.id === idOrUrl);
-        if (!target) return prev;
-        return {
-          ...prev,
-          [fromGroup]: prev[fromGroup].filter((item) => item.id !== idOrUrl),
-          [toGroup]: [...prev[toGroup], target],
-        };
-      });
-    } else {
-      setSavedUrls((prev) => {
-        if (!prev[fromGroup].includes(idOrUrl)) return prev;
-        const nextTo = prev[toGroup].includes(idOrUrl)
-          ? prev[toGroup]
-          : [...prev[toGroup], idOrUrl];
-        return {
-          ...prev,
-          [fromGroup]: prev[fromGroup].filter((u) => u !== idOrUrl),
-          [toGroup]: nextTo,
-        };
-      });
-    }
+    setGallery((prev) => {
+      const target = prev[fromGroup].find((item) => item.id === itemId);
+      if (!target) return prev;
+      const nextFrom = prev[fromGroup].filter((item) => item.id !== itemId);
+      const nextTo = [...prev[toGroup]];
+      if (
+        targetIndex !== undefined &&
+        targetIndex >= 0 &&
+        targetIndex <= nextTo.length
+      ) {
+        nextTo.splice(targetIndex, 0, target);
+      } else {
+        nextTo.push(target);
+      }
+      return {
+        ...prev,
+        [fromGroup]: nextFrom,
+        [toGroup]: nextTo,
+      };
+    });
 
     const toLabel = toGroup === 'space' ? 'Ảnh không gian' : 'Ảnh menu';
     toast.info(`Đã chuyển ảnh sang mục ${toLabel}.`);
+  };
+
+  const reorderImageInGroup = (
+    group: ImageGroup,
+    fromId: string,
+    toId: string
+  ) => {
+    if (fromId === toId) return;
+    setGallery((prev) => {
+      const list = [...prev[group]];
+      const fromIdx = list.findIndex((item) => item.id === fromId);
+      const toIdx = list.findIndex((item) => item.id === toId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      return { ...prev, [group]: list };
+    });
   };
 
   const handleApplyCoordOrMapLink = async () => {
@@ -1020,36 +1074,24 @@ export function AdminPage() {
 
     const primaryBranch = formattedBranches[0];
 
-    const finalSpaceImages = [...savedUrls.space];
-    const spaceInputTrimmed = urlInputs.space.trim();
-    if (spaceInputTrimmed && !finalSpaceImages.includes(spaceInputTrimmed)) {
-      finalSpaceImages.push(spaceInputTrimmed);
-    }
+    const pendingItems = [...gallery.space, ...gallery.menu].filter(
+      (item): item is Extract<GalleryImageItem, { kind: 'pending' }> =>
+        item.kind === 'pending'
+    );
 
-    const finalMenuImages = [...savedUrls.menu];
-    const menuInputTrimmed = urlInputs.menu.trim();
-    if (menuInputTrimmed && !finalMenuImages.includes(menuInputTrimmed)) {
-      finalMenuImages.push(menuInputTrimmed);
-    }
-
-    const totalPending = pendingFiles.space.length + pendingFiles.menu.length;
-    if (totalPending > 0) {
+    const uploadedUrlById = new Map<string, string>();
+    if (pendingItems.length > 0) {
       setUploading(true);
-      toast.info(`Đang tải ${totalPending} ảnh lên Cloudinary...`);
+      toast.info(`Đang tải ${pendingItems.length} ảnh lên Cloudinary...`);
       try {
-        const [uploadedSpace, uploadedMenu] = await Promise.all([
-          Promise.all(
-            pendingFiles.space.map((item) => uploadApi.uploadImage(item.file))
-          ),
-          Promise.all(
-            pendingFiles.menu.map((item) => uploadApi.uploadImage(item.file))
-          ),
-        ]);
-        uploadedSpace.forEach((res) => {
-          if (res.url) finalSpaceImages.push(res.url);
-        });
-        uploadedMenu.forEach((res) => {
-          if (res.url) finalMenuImages.push(res.url);
+        const results = await Promise.all(
+          pendingItems.map(async (item) => {
+            const res = await uploadApi.uploadImage(item.file);
+            return { id: item.id, url: res.url };
+          })
+        );
+        results.forEach(({ id, url }) => {
+          if (url) uploadedUrlById.set(id, url);
         });
       } catch (err) {
         setUploading(false);
@@ -1062,6 +1104,22 @@ export function AdminPage() {
       }
       setUploading(false);
     }
+
+    const resolveGroupUrls = (items: GalleryImageItem[], inputVal: string) => {
+      const urls = items
+        .map((item) =>
+          item.kind === 'saved' ? item.url : uploadedUrlById.get(item.id) || ''
+        )
+        .filter(Boolean);
+      const trimmed = inputVal.trim();
+      if (trimmed && !urls.includes(trimmed)) {
+        urls.push(trimmed);
+      }
+      return urls;
+    };
+
+    const finalSpaceImages = resolveGroupUrls(gallery.space, urlInputs.space);
+    const finalMenuImages = resolveGroupUrls(gallery.menu, urlInputs.menu);
 
     const resolvedSlug =
       slug.trim() || toSlug(name) || `dia-diem-${Date.now()}`;
@@ -1947,8 +2005,7 @@ export function AdminPage() {
                 ? 'Ảnh không gian (hiển thị chính)'
                 : 'Ảnh menu (hiển thị phía dưới)';
               const moveLabel = isSpace ? '→ Menu' : '← Không gian';
-              const groupUrls = savedUrls[group];
-              const groupPending = pendingFiles[group];
+              const groupItems = gallery[group];
               const isDropTarget =
                 dragOverGroup === group &&
                 dragState !== null &&
@@ -1975,12 +2032,12 @@ export function AdminPage() {
                       moveImageBetweenGroups(
                         dragState.group,
                         group,
-                        dragState.kind,
-                        dragState.idOrUrl
+                        dragState.id
                       );
                     }
                     setDragState(null);
                     setDragOverGroup(null);
+                    setDragOverItemId(null);
                   }}
                   className={`rounded-2xl border border-dashed p-3.5 transition focus-within:border-amber-500 ${
                     isDropTarget
@@ -1990,10 +2047,10 @@ export function AdminPage() {
                 >
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      {title} ({groupUrls.length + groupPending.length} ảnh — chọn nhiều ảnh, dán URL hoặc bấm Ctrl+V)
+                      {title} ({groupItems.length} ảnh — chọn nhiều ảnh, dán URL hoặc bấm Ctrl+V)
                     </label>
                     <span className="text-[11px] text-stone-400">
-                      Kéo thả ảnh giữa 2 khung để chuyển nhóm
+                      Kéo thả để sắp xếp thứ tự hoặc chuyển sang {isSpace ? 'Menu' : 'Không gian'}
                     </span>
                   </div>
 
@@ -2038,112 +2095,128 @@ export function AdminPage() {
                     </label>
                   </div>
 
-                  {(groupPending.length > 0 || groupUrls.length > 0) && (
+                  {groupItems.length > 0 && (
                     <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-5">
-                      {groupPending.map((item) => (
-                        <div
-                          key={item.id}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', item.id);
-                            setDragState({
-                              group,
-                              kind: 'pending',
-                              idOrUrl: item.id,
-                            });
-                          }}
-                          onDragEnd={() => {
-                            setDragState(null);
-                            setDragOverGroup(null);
-                          }}
-                          className="group relative aspect-[4/3] cursor-grab overflow-hidden rounded-xl border border-amber-300 bg-stone-100 active:cursor-grabbing dark:border-amber-700 dark:bg-stone-800"
-                        >
-                          <img
-                            src={item.previewUrl}
-                            alt={item.file.name}
-                            className="pointer-events-none h-full w-full object-cover"
-                          />
-                          <span className="absolute bottom-1.5 left-1.5 rounded bg-amber-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            Chờ tải lên
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              moveImageBetweenGroups(
-                                group,
-                                targetGroup,
-                                'pending',
-                                item.id
-                              )
-                            }
-                            title={`Chuyển sang ${isSpace ? 'Ảnh menu' : 'Ảnh không gian'}`}
-                            className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white opacity-90 transition hover:bg-amber-600"
+                      {groupItems.map((item, idx) => {
+                        const isPending = item.kind === 'pending';
+                        const imgSrc = isPending ? item.previewUrl : item.url;
+                        const isBeingDragged = dragState?.id === item.id;
+                        const isItemDropTarget =
+                          dragOverItemId === item.id &&
+                          dragState !== null &&
+                          dragState.id !== item.id;
+
+                        return (
+                          <div
+                            key={item.id}
+                            draggable
+                            onClick={() => openGroupPreview(group, idx)}
+                            title="Click để xem trước ảnh lớn, kéo để đổi vị trí trước/sau hoặc chuyển nhóm"
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', item.id);
+                              setDragState({ group, id: item.id });
+                            }}
+                            onDragOver={(e) => {
+                              if (!dragState || dragState.id === item.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDragOverItemId(item.id);
+                              if (dragState.group !== group) {
+                                setDragOverGroup(group);
+                              }
+                            }}
+                            onDragLeave={() => {
+                              setDragOverItemId((prev) =>
+                                prev === item.id ? null : prev
+                              );
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (dragState) {
+                                if (dragState.group === group) {
+                                  reorderImageInGroup(group, dragState.id, item.id);
+                                } else {
+                                  moveImageBetweenGroups(
+                                    dragState.group,
+                                    group,
+                                    dragState.id,
+                                    idx
+                                  );
+                                }
+                              }
+                              setDragState(null);
+                              setDragOverGroup(null);
+                              setDragOverItemId(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragState(null);
+                              setDragOverGroup(null);
+                              setDragOverItemId(null);
+                            }}
+                            className={`group relative aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl border bg-stone-100 transition active:cursor-grabbing dark:bg-stone-800 ${
+                              isBeingDragged
+                                ? 'opacity-40'
+                                : isItemDropTarget
+                                  ? 'border-amber-500 ring-2 ring-amber-500'
+                                  : isPending
+                                    ? 'border-amber-300 dark:border-amber-700'
+                                    : 'border-stone-200 dark:border-stone-700'
+                            }`}
                           >
-                            {moveLabel}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemovePendingFile(group, item.id)}
-                            title="Xóa ảnh này"
-                            className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                      {groupUrls.map((url) => (
-                        <div
-                          key={url}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', url);
-                            setDragState({
-                              group,
-                              kind: 'saved',
-                              idOrUrl: url,
-                            });
-                          }}
-                          onDragEnd={() => {
-                            setDragState(null);
-                            setDragOverGroup(null);
-                          }}
-                          className="group relative aspect-[4/3] cursor-grab overflow-hidden rounded-xl border border-stone-200 bg-stone-100 active:cursor-grabbing dark:border-stone-700 dark:bg-stone-800"
-                        >
-                          <img
-                            src={url}
-                            alt="URL preview"
-                            className="pointer-events-none h-full w-full object-cover"
-                          />
-                          <span className="absolute bottom-1.5 left-1.5 rounded bg-stone-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            URL
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              moveImageBetweenGroups(
-                                group,
-                                targetGroup,
-                                'saved',
-                                url
-                              )
-                            }
-                            title={`Chuyển sang ${isSpace ? 'Ảnh menu' : 'Ảnh không gian'}`}
-                            className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white opacity-90 transition hover:bg-amber-600"
-                          >
-                            {moveLabel}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveImageUrl(group, url)}
-                            title="Gỡ ảnh này (sẽ xóa trên Cloudinary khi bấm Lưu)"
-                            className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
+                            <img
+                              src={imgSrc}
+                              alt={
+                                isPending
+                                  ? item.file.name
+                                  : `Ảnh ${idx + 1}`
+                              }
+                              className="pointer-events-none h-full w-full object-cover"
+                            />
+                            <span className="absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              {isSpace && idx === 0 ? 'Ảnh bìa' : `#${idx + 1}`}
+                            </span>
+                            <span
+                              className={`absolute bottom-1.5 left-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white ${
+                                isPending ? 'bg-amber-600/90' : 'bg-stone-900/80'
+                              }`}
+                            >
+                              {isPending ? 'Chờ tải lên' : 'URL'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveImageBetweenGroups(
+                                  group,
+                                  targetGroup,
+                                  item.id
+                                );
+                              }}
+                              title={`Chuyển sang ${isSpace ? 'Ảnh menu' : 'Ảnh không gian'}`}
+                              className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white opacity-90 transition hover:bg-amber-600"
+                            >
+                              {moveLabel}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveGalleryItem(group, item.id);
+                              }}
+                              title={
+                                isPending
+                                  ? 'Xóa ảnh này'
+                                  : 'Gỡ ảnh này (sẽ xóa trên Cloudinary khi bấm Lưu)'
+                              }
+                              className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white transition hover:bg-rose-600"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2228,6 +2301,80 @@ export function AdminPage() {
               )}
             </div>
           </form>
+
+          {previewLightbox && previewLightbox.images.length > 0 && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+              onClick={() => setPreviewLightbox(null)}
+            >
+              <button
+                type="button"
+                onClick={() => setPreviewLightbox(null)}
+                aria-label="Đóng xem trước ảnh"
+                className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+              >
+                <X className="h-5 w-5" />
+              </button>
+
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute top-4 left-4 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-xs"
+              >
+                {previewLightbox.index + 1} / {previewLightbox.images.length} ·{' '}
+                {previewLightbox.images[previewLightbox.index]?.label}
+              </div>
+
+              {previewLightbox.images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreviewLightbox((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index:
+                                (prev.index - 1 + prev.images.length) %
+                                prev.images.length,
+                            }
+                          : null
+                      );
+                    }}
+                    aria-label="Ảnh trước"
+                    className="absolute left-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                  >
+                    <ChevronLeft className="h-6 w-6" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreviewLightbox((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index: (prev.index + 1) % prev.images.length,
+                            }
+                          : null
+                      );
+                    }}
+                    aria-label="Ảnh tiếp theo"
+                    className="absolute right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                  >
+                    <ChevronRight className="h-6 w-6" />
+                  </button>
+                </>
+              )}
+
+              <img
+                src={previewLightbox.images[previewLightbox.index]?.src}
+                alt={previewLightbox.images[previewLightbox.index]?.label || 'Preview'}
+                onClick={(e) => e.stopPropagation()}
+                className="h-[88vh] w-[90vw] rounded-xl object-contain"
+              />
+            </div>
+          )}
 
           <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 dark:border-stone-800 dark:bg-stone-900">
             <Search className="h-4 w-4 text-stone-400" />
