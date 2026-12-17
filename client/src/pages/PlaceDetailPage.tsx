@@ -21,7 +21,6 @@ import {
   Sparkles,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import {
   favoritesApi,
@@ -32,6 +31,7 @@ import {
 import { CATEGORY_LABELS } from '../types';
 import { formatPriceRange, PlaceCard } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
+import { ImageLightbox } from '../components/ImageLightbox';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useUserLocation } from '../hooks/useUserLocation';
@@ -432,53 +432,13 @@ export function PlaceDetailPage() {
         )}
 
         {lightboxOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
-            onClick={() => setLightboxOpen(false)}
-          >
-            <button
-              type="button"
-              onClick={() => setLightboxOpen(false)}
-              aria-label="Đóng xem ảnh"
-              className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-            >
-              <X className="h-5 w-5" />
-            </button>
-
-            {images.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handlePrevImage();
-                  }}
-                  aria-label="Ảnh trước"
-                  className="absolute left-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-                >
-                  <ChevronLeft className="h-6 w-6" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleNextImage();
-                  }}
-                  aria-label="Ảnh tiếp theo"
-                  className="absolute right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-                >
-                  <ChevronRight className="h-6 w-6" />
-                </button>
-              </>
-            )}
-
-            <img
-              src={mainImage}
-              alt={`${place.name} - ảnh ${safeIndex + 1}`}
-              onClick={(e) => e.stopPropagation()}
-              className="h-[88vh] w-[90vw] rounded-xl object-contain"
-            />
-          </div>
+          <ImageLightbox
+            images={images}
+            currentIndex={safeIndex}
+            altPrefix={`${place.name} - ảnh`}
+            onClose={() => setLightboxOpen(false)}
+            onChangeIndex={(nextIdx) => setActiveImageIndex(nextIdx)}
+          />
         )}
         <div className="p-6 sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -730,62 +690,13 @@ export function PlaceDetailPage() {
           </div>
 
           {menuLightboxIndex !== null && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
-              onClick={() => setMenuLightboxIndex(null)}
-            >
-              <button
-                type="button"
-                onClick={() => setMenuLightboxIndex(null)}
-                aria-label="Đóng xem menu"
-                className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-              >
-                <X className="h-5 w-5" />
-              </button>
-
-              {place.menuImages.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenuLightboxIndex((prev) =>
-                        prev === null
-                          ? 0
-                          : (prev - 1 + place.menuImages.length) %
-                            place.menuImages.length
-                      );
-                    }}
-                    aria-label="Ảnh menu trước"
-                    className="absolute left-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-                  >
-                    <ChevronLeft className="h-6 w-6" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenuLightboxIndex((prev) =>
-                        prev === null
-                          ? 0
-                          : (prev + 1) % place.menuImages.length
-                      );
-                    }}
-                    aria-label="Ảnh menu tiếp theo"
-                    className="absolute right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-                  >
-                    <ChevronRight className="h-6 w-6" />
-                  </button>
-                </>
-              )}
-
-              <img
-                src={place.menuImages[menuLightboxIndex]}
-                alt={`${place.name} menu ${menuLightboxIndex + 1}`}
-                onClick={(e) => e.stopPropagation()}
-                className="h-[88vh] w-[90vw] rounded-xl object-contain"
-              />
-            </div>
+            <ImageLightbox
+              images={place.menuImages}
+              currentIndex={menuLightboxIndex}
+              altPrefix={`${place.name} menu`}
+              onClose={() => setMenuLightboxIndex(null)}
+              onChangeIndex={(nextIdx) => setMenuLightboxIndex(nextIdx)}
+            />
           )}
         </section>
       )}
@@ -1020,9 +931,16 @@ export function PlaceDetailPage() {
 
           <div className="overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_4%,black_96%,transparent)]">
             <div
+              style={
+                similarData.items.length > 1
+                  ? {
+                      animationDuration: `${Math.max(52, similarData.items.length * 9)}s`,
+                    }
+                  : undefined
+              }
               className={`flex w-max gap-5 py-2 ${
                 similarData.items.length > 1
-                  ? 'animate-marquee-scroll animate-[marqueeScroll_36s_linear_infinite] hover:[animation-play-state:paused]'
+                  ? 'animate-marquee-scroll animate-[marqueeScroll_60s_linear_infinite] hover:[animation-play-state:paused]'
                   : ''
               }`}
             >
@@ -1058,25 +976,12 @@ export function PlaceDetailPage() {
       )}
 
       {reviewLightboxUrl && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
-          onClick={() => setReviewLightboxUrl(null)}
-        >
-          <button
-            type="button"
-            onClick={() => setReviewLightboxUrl(null)}
-            aria-label="Đóng ảnh đánh giá"
-            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <img
-            src={reviewLightboxUrl}
-            alt="Ảnh đánh giá phóng to"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
-          />
-        </div>
+        <ImageLightbox
+          images={[reviewLightboxUrl]}
+          currentIndex={0}
+          altPrefix="Ảnh đánh giá"
+          onClose={() => setReviewLightboxUrl(null)}
+        />
       )}
     </div>
   );

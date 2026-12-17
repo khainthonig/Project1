@@ -27,6 +27,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { LocationPickerMap } from '../components/LocationPickerMap';
+import { ImageLightbox } from '../components/ImageLightbox';
 import { toSlug } from '../utils/excelPlaces';
 
 const SUGGESTED_HASHTAGS = [
@@ -138,6 +139,11 @@ export function SubmitPlacePage() {
   const [duplicateMatches, setDuplicateMatches] = useState<
     DuplicatePlaceMatch[]
   >([]);
+  const [previewState, setPreviewState] = useState<{
+    images: string[];
+    index: number;
+    label: string;
+  } | null>(null);
 
   const safeBranchIndex =
     activeBranchIndex < branches.length ? activeBranchIndex : 0;
@@ -603,23 +609,32 @@ export function SubmitPlacePage() {
 
         {(urls.length > 0 || pending.length > 0) && (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {urls.map((url) => (
+            {urls.map((url, idx) => (
               <div
                 key={url}
-                className="group relative aspect-square overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700"
+                onClick={() =>
+                  setPreviewState({
+                    images: [...urls, ...pending.map((p) => p.previewUrl)],
+                    index: idx,
+                    label: title,
+                  })
+                }
+                title="Bấm để xem ảnh lớn"
+                className="group relative aspect-square cursor-zoom-in overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700"
               >
                 <img
                   src={url}
                   alt={title}
                   className="h-full w-full object-cover"
                 />
-                <div className="absolute inset-x-0 top-1 flex justify-between px-1 opacity-0 transition group-hover:opacity-100">
+                <div className="absolute inset-x-0 top-1 flex justify-between px-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
                   <button
                     type="button"
                     title={`Chuyển sang ${otherLabel}`}
-                    onClick={() =>
-                      moveImageBetweenGroups(group, otherGroup, 'saved', url)
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      moveImageBetweenGroups(group, otherGroup, 'saved', url);
+                    }}
                     className="rounded bg-black/70 p-1 text-white hover:bg-amber-600"
                   >
                     <ArrowLeftRight className="h-3 w-3" />
@@ -627,7 +642,10 @@ export function SubmitPlacePage() {
                   <button
                     type="button"
                     title="Xóa ảnh"
-                    onClick={() => handleRemoveImageUrl(group, url)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveImageUrl(group, url);
+                    }}
                     className="rounded bg-black/70 p-1 text-white hover:bg-rose-600"
                   >
                     <X className="h-3 w-3" />
@@ -635,10 +653,18 @@ export function SubmitPlacePage() {
                 </div>
               </div>
             ))}
-            {pending.map((item) => (
+            {pending.map((item, idx) => (
               <div
                 key={item.id}
-                className="group relative aspect-square overflow-hidden rounded-lg border border-amber-300 bg-white dark:border-amber-700"
+                onClick={() =>
+                  setPreviewState({
+                    images: [...urls, ...pending.map((p) => p.previewUrl)],
+                    index: urls.length + idx,
+                    label: title,
+                  })
+                }
+                title="Bấm để xem ảnh lớn"
+                className="group relative aspect-square cursor-zoom-in overflow-hidden rounded-lg border border-amber-300 bg-white dark:border-amber-700"
               >
                 <img
                   src={item.previewUrl}
@@ -648,18 +674,19 @@ export function SubmitPlacePage() {
                 <span className="absolute bottom-1 left-1 rounded bg-amber-600/90 px-1.5 py-0.5 text-[9px] font-semibold text-white">
                   Chờ tải
                 </span>
-                <div className="absolute inset-x-0 top-1 flex justify-between px-1 opacity-0 transition group-hover:opacity-100">
+                <div className="absolute inset-x-0 top-1 flex justify-between px-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
                   <button
                     type="button"
                     title={`Chuyển sang ${otherLabel}`}
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.stopPropagation();
                       moveImageBetweenGroups(
                         group,
                         otherGroup,
                         'pending',
                         item.id
-                      )
-                    }
+                      );
+                    }}
                     className="rounded bg-black/70 p-1 text-white hover:bg-amber-600"
                   >
                     <ArrowLeftRight className="h-3 w-3" />
@@ -667,7 +694,10 @@ export function SubmitPlacePage() {
                   <button
                     type="button"
                     title="Gỡ ảnh"
-                    onClick={() => handleRemovePendingFile(group, item.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemovePendingFile(group, item.id);
+                    }}
                     className="rounded bg-black/70 p-1 text-white hover:bg-rose-600"
                   >
                     <X className="h-3 w-3" />
@@ -1216,6 +1246,20 @@ export function SubmitPlacePage() {
           </button>
         </div>
       </form>
+
+      {previewState && (
+        <ImageLightbox
+          images={previewState.images}
+          currentIndex={previewState.index}
+          altPrefix={previewState.label}
+          onClose={() => setPreviewState(null)}
+          onChangeIndex={(nextIdx) =>
+            setPreviewState((prev) =>
+              prev ? { ...prev, index: nextIdx } : null
+            )
+          }
+        />
+      )}
     </div>
   );
 }
