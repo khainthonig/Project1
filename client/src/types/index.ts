@@ -1,5 +1,6 @@
 export type Role = 'USER' | 'ADMIN';
 export type Category = 'CAFE' | 'FOOD' | 'ENTERTAINMENT';
+export type PlaceStatus = 'PENDING' | 'APPROVED';
 
 export interface User {
   id: string;
@@ -70,6 +71,7 @@ export interface Place {
   avgRating: number;
   reviewCount: number;
   viewCount?: number;
+  status?: PlaceStatus;
   createdById?: string | null;
   createdAt?: string;
   branches?: PlaceBranch[];

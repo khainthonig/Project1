@@ -690,4 +690,30 @@ router.post(
   }
 );
 
+// GET /api/admin/pending-places
+router.get(
+  '/pending-places',
+  async (_req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const places = await prisma.place.findMany({
+        where: { status: 'PENDING' },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
+
+      res.json({
+        items: places.map((p) => ({
+          ...p,
+          tags: p.tags.map((pt) => pt.tag),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 export default router;

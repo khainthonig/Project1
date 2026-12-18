@@ -3,9 +3,12 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   MapPin,
   MessageSquare,
@@ -58,7 +61,7 @@ const SUGGESTED_HASHTAGS = [
   'Nhóm bạn',
 ];
 
-type AdminTab = 'places' | 'reviews' | 'users';
+type AdminTab = 'places' | 'pending' | 'reviews' | 'users';
 type ImageGroup = 'space' | 'menu';
 type GalleryImageItem =
   | { id: string; kind: 'pending'; file: File; previewUrl: string }
@@ -255,6 +258,14 @@ export function AdminPage() {
     enabled: isAdmin && activeTab === 'places',
   });
 
+  const { data: pendingPlacesData, isLoading: loadingPending } = useQuery({
+    queryKey: ['admin-pending-places'],
+    queryFn: () => adminApi.listPendingPlaces(),
+    enabled: isAdmin,
+  });
+
+  const pendingPlaces = pendingPlacesData?.items ?? [];
+
   const { data: reviewsData, isLoading: loadingReviews } = useQuery({
     queryKey: ['admin', 'reviews', reviewSearch],
     queryFn: () => adminApi.getReviews(reviewSearch),
@@ -371,6 +382,18 @@ export function AdminPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const approvePlace = useMutation({
+    mutationFn: placesApi.approve,
+    onSuccess: (approved) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-pending-places'] });
+      queryClient.invalidateQueries({ queryKey: ['places'] });
+      toast.success(`Đã duyệt và đăng "${approved.name}"!`);
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi duyệt bài: ${err.message}`);
+    },
+  });
+
   const deletePlace = useMutation({
     mutationFn: placesApi.remove,
     onSuccess: (_data, deletedId) => {
@@ -379,6 +402,7 @@ export function AdminPage() {
       }
       setConfirmDeletePlace(null);
       queryClient.invalidateQueries({ queryKey: ['places'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-pending-places'] });
       toast.info('Đã xóa địa điểm.');
     },
     onError: (err: Error) => {
@@ -1196,7 +1220,7 @@ export function AdminPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="inline-flex self-start rounded-xl border border-stone-200 bg-white p-1 dark:border-stone-800 dark:bg-stone-900">
+        <div className="inline-flex flex-wrap self-start rounded-xl border border-stone-200 bg-white p-1 dark:border-stone-800 dark:bg-stone-900">
           <button
             type="button"
             onClick={() => setActiveTab('places')}
@@ -1208,6 +1232,29 @@ export function AdminPage() {
           >
             <MapPin className="h-4 w-4" />
             Địa điểm
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('pending')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
+              activeTab === 'pending'
+                ? 'bg-amber-600 text-white'
+                : 'text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'
+            }`}
+          >
+            <Clock className="h-4 w-4" />
+            Chờ duyệt
+            {pendingPlaces.length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                  activeTab === 'pending'
+                    ? 'bg-white text-amber-700'
+                    : 'bg-rose-600 text-white'
+                }`}
+              >
+                {pendingPlaces.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -2484,6 +2531,139 @@ export function AdminPage() {
                   </button>
                 </div>
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: BÀI ĐÓNG GÓP CHỜ DUYỆT */}
+      {activeTab === 'pending' && (
+        <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
+          <div className="border-b border-stone-200 px-6 py-4 dark:border-stone-800">
+            <h2 className="flex items-center gap-2 font-bold">
+              <Clock className="h-4 w-4 text-amber-600" />
+              Địa điểm khách chưa đăng nhập gửi lên ({pendingPlaces.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-stone-500">
+              Kiểm tra thông tin rồi bấm Duyệt &amp; Đăng để hiển thị công khai,
+              hoặc chỉnh sửa / xóa nếu chưa phù hợp.
+            </p>
+          </div>
+
+          <div className="divide-y divide-stone-100 dark:divide-stone-800">
+            {loadingPending ? (
+              Array.from({ length: 3 }).map((_, idx) => (
+                <div key={idx} className="space-y-2 px-6 py-5">
+                  <div className="h-4 w-1/3 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                  <div className="h-3.5 w-2/3 animate-pulse rounded bg-stone-200 dark:bg-stone-800" />
+                </div>
+              ))
+            ) : pendingPlaces.length === 0 ? (
+              <p className="px-6 py-10 text-center text-sm text-stone-500">
+                Không có bài viết nào đang chờ duyệt.
+              </p>
+            ) : (
+              pendingPlaces.map((place) => (
+                <div
+                  key={place.id}
+                  className="flex flex-col gap-4 px-6 py-5 md:flex-row md:items-start md:justify-between"
+                >
+                  <div className="flex flex-1 gap-4">
+                    {place.images[0] ? (
+                      <img
+                        src={place.images[0]}
+                        alt={place.name}
+                        className="h-20 w-24 shrink-0 rounded-xl object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-20 w-24 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-xs text-stone-400 dark:bg-stone-800">
+                        Chưa có ảnh
+                      </div>
+                    )}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          {CATEGORY_LABELS[place.category]}
+                        </span>
+                        <h3 className="text-base font-bold">{place.name}</h3>
+                        {place.branches && place.branches.length > 1 && (
+                          <span className="text-xs font-medium text-amber-600">
+                            ({place.branches.length} cơ sở)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-stone-600 dark:text-stone-400">
+                        {place.district} · {place.address}
+                      </p>
+                      <p className="text-xs text-stone-500">
+                        Giá:{' '}
+                        {place.priceMin != null || place.priceMax != null
+                          ? `${(place.priceMin ?? 0).toLocaleString('vi-VN')}đ - ${(place.priceMax ?? 0).toLocaleString('vi-VN')}đ`
+                          : 'Chưa rõ'}{' '}
+                        · Giờ mở:{' '}
+                        {place.openingSlots ||
+                          `${place.openTime || '?'} - ${place.closeTime || '?'}`}
+                        {place.createdAt &&
+                          ` · Gửi lúc ${new Date(place.createdAt).toLocaleString('vi-VN')}`}
+                      </p>
+                      <p className="line-clamp-3 text-sm text-stone-700 dark:text-stone-300">
+                        {place.description}
+                      </p>
+                      {place.tags && place.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {place.tags.map((t) => (
+                            <span
+                              key={t.id}
+                              className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600 dark:bg-stone-800 dark:text-stone-300"
+                            >
+                              #{t.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={approvePlace.isPending}
+                      onClick={() => approvePlace.mutate(place.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Duyệt &amp; Đăng
+                    </button>
+                    <Link
+                      to={`/places/${place.slug}`}
+                      target="_blank"
+                      className="inline-flex items-center gap-1 rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Xem
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleStartEdit(place);
+                        setActiveTab('places');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-700 hover:border-amber-500 hover:text-amber-700 dark:border-stone-700 dark:text-stone-200"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Sửa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePlace(place)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+              ))
             )}
           </div>
         </div>

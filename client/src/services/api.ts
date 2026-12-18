@@ -109,6 +109,10 @@ export const placesApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  approve: (id: string) =>
+    request<Place>(`/places/${id}/approve`, {
+      method: 'PATCH',
+    }),
   remove: (id: string) =>
     request<{ message: string }>(`/places/${id}`, {
       method: 'DELETE',
@@ -247,6 +251,8 @@ export const adminApi = {
     request<{ items: AdminReviewItem[] }>(
       `/admin/reviews${q ? `?q=${encodeURIComponent(q)}` : ''}`
     ),
+  listPendingPlaces: () =>
+    request<{ items: Place[] }>('/admin/pending-places'),
   parseCaption: (caption: string) =>
     request<{
       parsed: {

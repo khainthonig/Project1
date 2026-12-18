@@ -19,6 +19,11 @@ enum Category {
   ENTERTAINMENT
 }
 
+enum PlaceStatus {
+  PENDING
+  APPROVED
+}
+
 model User {
   id           String     @id @default(cuid())
   name         String
@@ -55,10 +60,11 @@ model Place {
   sourceUrl    String?
   avgRating    Float    @default(0)
   reviewCount  Int      @default(0)
-  viewCount    Int      @default(0)
+  viewCount    Int         @default(0)
+  status       PlaceStatus @default(APPROVED)
   createdById  String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
 
   createdBy User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
   branches  PlaceBranch[]
@@ -69,6 +75,7 @@ model Place {
   @@index([category, district])
   @@index([avgRating])
   @@index([createdById])
+  @@index([status])
 }
 
 model PlaceBranch {

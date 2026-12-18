@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { Category, Prisma, Role } from '@prisma/client';
+import { Category, PlaceStatus, Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, optionalAuth, requireAdmin, requireAuth } from '../middlewares/auth';
@@ -222,7 +222,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const maxRadius =
       radiusKm !== undefined && radiusKm !== '' ? Number(radiusKm) : NaN;
 
-    const where: Prisma.PlaceWhereInput = {};
+    const where: Prisma.PlaceWhereInput = {
+      status: PlaceStatus.APPROVED,
+    };
 
     const andConditions: Prisma.PlaceWhereInput[] = [];
 
@@ -435,6 +437,7 @@ router.get(
       const [tags, districtRows] = await Promise.all([
         prisma.tag.findMany({ orderBy: { name: 'asc' } }),
         prisma.place.findMany({
+          where: { status: PlaceStatus.APPROVED },
           distinct: ['district'],
           select: { district: true },
           orderBy: { district: 'asc' },
@@ -778,6 +781,7 @@ router.post(
       const [tags, districtRows] = await Promise.all([
         prisma.tag.findMany({ orderBy: { name: 'asc' } }),
         prisma.place.findMany({
+          where: { status: PlaceStatus.APPROVED },
           distinct: ['district'],
           select: { district: true },
           orderBy: { district: 'asc' },
@@ -923,7 +927,10 @@ router.get(
       const currentTagIds = new Set(current.tags.map((t) => t.tagId));
 
       const candidates = await prisma.place.findMany({
-        where: { id: { not: current.id } },
+        where: {
+          id: { not: current.id },
+          status: PlaceStatus.APPROVED,
+        },
         take: 36,
         orderBy: [{ avgRating: 'desc' }, { reviewCount: 'desc' }],
         include: {
@@ -1031,48 +1038,61 @@ router.post(
 );
 
 // GET /api/places/:slug
-router.get('/:slug', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const slug = String(req.params.slug);
-    const place = await prisma.place.findUnique({
-      where: { slug },
-      include: {
-        tags: { include: { tag: true } },
-        branches: { orderBy: { sortOrder: 'asc' } },
-        reviews: {
-          orderBy: { createdAt: 'desc' },
-          take: 30,
-          include: {
-            user: {
-              select: { id: true, name: true, avatarUrl: true },
+router.get(
+  '/:slug',
+  optionalAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const slug = String(req.params.slug);
+      const place = await prisma.place.findUnique({
+        where: { slug },
+        include: {
+          tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
+          reviews: {
+            orderBy: { createdAt: 'desc' },
+            take: 30,
+            include: {
+              user: {
+                select: { id: true, name: true, avatarUrl: true },
+              },
             },
           },
         },
-      },
-    });
+      });
 
-    if (!place) {
-      res.status(404).json({ message: 'Không tìm thấy địa điểm này.' });
-      return;
+      if (
+        !place ||
+        (place.status !== PlaceStatus.APPROVED &&
+          req.user?.role !== Role.ADMIN)
+      ) {
+        res.status(404).json({ message: 'Không tìm thấy địa điểm này.' });
+        return;
+      }
+
+      if (place.status === PlaceStatus.APPROVED) {
+        // Tăng lượt xem không chặn response
+        void prisma.place
+          .update({
+            where: { id: place.id },
+            data: { viewCount: { increment: 1 } },
+          })
+          .catch(() => {});
+      }
+
+      res.json({
+        ...place,
+        viewCount:
+          place.status === PlaceStatus.APPROVED
+            ? place.viewCount + 1
+            : place.viewCount,
+        tags: place.tags.map((pt) => pt.tag),
+      });
+    } catch (err) {
+      next(err);
     }
-
-    // Tăng lượt xem không chặn response
-    void prisma.place
-      .update({
-        where: { id: place.id },
-        data: { viewCount: { increment: 1 } },
-      })
-      .catch(() => {});
-
-    res.json({
-      ...place,
-      viewCount: place.viewCount + 1,
-      tags: place.tags.map((pt) => pt.tag),
-    });
-  } catch (err) {
-    next(err);
   }
-});
+);
 
 // POST /api/places (Cho phép cả khách/người dùng đăng bài & admin)
 router.post(
@@ -1134,6 +1154,7 @@ router.post(
           data: {
             ...fields,
             slug: finalSlug,
+            status: req.user ? PlaceStatus.APPROVED : PlaceStatus.PENDING,
             createdById: req.user?.userId ?? null,
             district: primaryBranch.district,
             address: primaryBranch.address,
@@ -1160,6 +1181,39 @@ router.post(
       res.status(201).json({
         ...created,
         tags: created.tags.map((pt) => pt.tag),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PATCH /api/places/:id/approve (Admin)
+router.patch(
+  '/:id/approve',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      const existing = await prisma.place.findUnique({ where: { id } });
+      if (!existing) {
+        res.status(404).json({ message: 'Không tìm thấy địa điểm.' });
+        return;
+      }
+
+      const updated = await prisma.place.update({
+        where: { id },
+        data: { status: PlaceStatus.APPROVED },
+        include: {
+          tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
+
+      res.json({
+        ...updated,
+        tags: updated.tags.map((pt) => pt.tag),
       });
     } catch (err) {
       next(err);

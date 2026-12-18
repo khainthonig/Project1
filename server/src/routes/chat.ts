@@ -94,7 +94,7 @@ function parseChatRuleBased(message: string): GeminiChatOutput {
 }
 
 function buildPlaceWhere(filters: ChatFilters): Prisma.PlaceWhereInput {
-  const where: Prisma.PlaceWhereInput = {};
+  const where: Prisma.PlaceWhereInput = { status: 'APPROVED' };
 
   if (filters.category) {
     where.category = filters.category;
@@ -148,6 +148,7 @@ router.post('/', aiLimiter, async (req: Request, res: Response, next: NextFuncti
     const [allTags, districtRows] = await Promise.all([
       prisma.tag.findMany({ select: { slug: true, name: true } }),
       prisma.place.findMany({
+        where: { status: 'APPROVED' },
         select: { district: true },
         distinct: ['district'],
         take: 40,

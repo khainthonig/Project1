@@ -144,6 +144,9 @@ export function SubmitPlacePage() {
     index: number;
     label: string;
   } | null>(null);
+  const [pendingSubmittedName, setPendingSubmittedName] = useState<
+    string | null
+  >(null);
 
   const safeBranchIndex =
     activeBranchIndex < branches.length ? activeBranchIndex : 0;
@@ -429,6 +432,13 @@ export function SubmitPlacePage() {
     mutationFn: (payload: Record<string, unknown>) => placesApi.create(payload),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['places'] });
+      if (created.status === 'PENDING') {
+        toast.success(
+          'Đã gửi địa điểm! Bài viết đang chờ Admin duyệt trước khi hiển thị.'
+        );
+        setPendingSubmittedName(created.name);
+        return;
+      }
       toast.success('Góp địa điểm thành công! Cảm ơn bạn đã chia sẻ.');
       navigate(`/places/${created.slug}`);
     },
@@ -766,6 +776,59 @@ export function SubmitPlacePage() {
     );
   }
 
+  const resetForAnother = () => {
+    setPendingSubmittedName(null);
+    setName('');
+    setCategory('CAFE');
+    setDescription('');
+    setPriceMin('35000');
+    setPriceMax('80000');
+    setTagNames([]);
+    setTagInput('');
+    setBranches([createEmptyBranch(1)]);
+    setActiveBranchIndex(0);
+    setSavedUrls({ space: [], menu: [] });
+    setPendingFiles({ space: [], menu: [] });
+    setUrlInputs({ space: '', menu: '' });
+    setSourceUrl('');
+    setDuplicateMatches([]);
+  };
+
+  if (pendingSubmittedName) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-12">
+        <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-7 text-center shadow-sm dark:border-amber-800/70 dark:bg-amber-950/30">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-600 text-white">
+            <Clock className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-extrabold text-stone-900 dark:text-stone-100">
+            Đã gửi địa điểm &ldquo;{pendingSubmittedName}&rdquo;!
+          </h1>
+          <p className="mt-2 text-sm text-stone-700 dark:text-stone-300">
+            Cảm ơn bạn đã chia sẻ. Vì bạn đang gửi với tư cách khách chưa đăng
+            nhập, bài viết sẽ được <strong>Admin kiểm tra và duyệt</strong>{' '}
+            trước khi hiển thị công khai trên trang Khám phá.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              to="/explore"
+              className="rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700"
+            >
+              Về trang Khám phá
+            </Link>
+            <button
+              type="button"
+              onClick={resetForAnother}
+              className="rounded-xl border border-stone-300 bg-white px-5 py-2.5 text-sm font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800"
+            >
+              Góp thêm quán khác
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="mb-6">
@@ -773,7 +836,9 @@ export function SubmitPlacePage() {
           <Sparkles className="h-3.5 w-3.5" />
           {isEditMode
             ? 'Chỉnh sửa bài địa điểm của bạn'
-            : 'Đóng góp cho cộng đồng · Không cần đăng nhập'}
+            : !user
+              ? 'Góp quán không cần đăng nhập · Bài viết sẽ hiển thị sau khi Admin duyệt'
+              : 'Đóng góp cho cộng đồng · Đăng hiển thị ngay'}
         </div>
         <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
           {isEditMode ? `Chỉnh sửa: ${editingPlace?.name}` : 'Góp địa điểm mới'}
