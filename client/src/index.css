@@ -75,12 +75,230 @@
   }
 }
 
+@keyframes lanternSway {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes branchSway {
+  0%,
+  100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+
+@keyframes petalFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg) scale(0.9);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.92;
+  }
+  35% {
+    transform: translate3d(26px, 32vh, 0) rotate(110deg) scale(1);
+  }
+  65% {
+    transform: translate3d(-22px, 68vh, 0) rotate(240deg) scale(0.95);
+  }
+  90% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(18px, 108vh, 0) rotate(360deg) scale(0.85);
+    opacity: 0;
+  }
+}
+
+@keyframes fireworkPulse {
+  0%,
+  100% {
+    transform: scale(0.72);
+    opacity: 0.1;
+  }
+  45% {
+    transform: scale(1.06);
+    opacity: 0.42;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0.2;
+  }
+}
+
+@keyframes kenBurns {
+  0% {
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.15) translate3d(-2.5%, -1.5%, 0);
+  }
+}
+
+@keyframes glintSweep {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  55%,
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+@keyframes shimmerText {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes badgeGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(var(--glow), 0.55);
+  }
+  60% {
+    box-shadow: 0 0 0 7px rgba(var(--glow), 0);
+  }
+}
+
+@keyframes borderFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 300% 50%;
+  }
+}
+
+.animate-ken-burns {
+  animation: kenBurns 26s ease-in-out infinite alternate;
+  transform-origin: 70% 40%;
+}
+
+.animate-glint-sweep {
+  animation: glintSweep 8s ease-in-out infinite;
+}
+
+.festive-shimmer {
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmerText 5s linear infinite;
+}
+
+.festive-shimmer-tet {
+  background-image: linear-gradient(
+    90deg,
+    #fbbf24,
+    #fff3c4,
+    #f87171,
+    #fff3c4,
+    #fbbf24
+  );
+}
+
+.festive-shimmer-noel {
+  background-image: linear-gradient(
+    90deg,
+    #7dd3fc,
+    #ffffff,
+    #fcd34d,
+    #ffffff,
+    #7dd3fc
+  );
+}
+
+.animate-badge-glow {
+  --glow: 251, 191, 36;
+  animation: badgeGlow 2.6s ease-out infinite;
+}
+
+[data-season='noel'] .animate-badge-glow {
+  --glow: 125, 211, 252;
+}
+
+/* Viền navbar có ánh sáng chạy theo chủ đề */
+[data-season='tet'] header.sticky::after,
+[data-season='noel'] header.sticky::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background-size: 300% 100%;
+  animation: borderFlow 6s linear infinite;
+  pointer-events: none;
+}
+
+[data-season='tet'] header.sticky::after {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    #dc2626,
+    #fbbf24,
+    #dc2626,
+    transparent,
+    #dc2626,
+    #fbbf24
+  );
+}
+
+[data-season='noel'] header.sticky::after {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    #38bdf8,
+    #ffffff,
+    #22c55e,
+    transparent,
+    #ef4444,
+    #fcd34d
+  );
+}
+
+/* Thẻ quán phát sáng khi rê chuột theo chủ đề */
+[data-season='tet'] article.group:hover {
+  border-color: rgba(251, 191, 36, 0.7);
+  box-shadow:
+    0 14px 34px -14px rgba(220, 38, 38, 0.5),
+    0 0 0 1px rgba(251, 191, 36, 0.35);
+}
+
+[data-season='noel'] article.group:hover {
+  border-color: rgba(125, 211, 252, 0.8);
+  box-shadow:
+    0 14px 34px -14px rgba(14, 116, 144, 0.5),
+    0 0 0 1px rgba(186, 230, 253, 0.45);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-festive-sticker,
   .animate-snow-fall,
   .animate-twinkle,
   .animate-aurora-float,
-  .animate-marquee-scroll {
+  .animate-marquee-scroll,
+  .animate-lantern-sway,
+  .animate-branch-sway,
+  .animate-petal-fall,
+  .animate-firework-pulse,
+  .animate-ken-burns,
+  .animate-glint-sweep,
+  .animate-badge-glow,
+  .festive-shimmer,
+  [data-season] header.sticky::after {
     animation: none !important;
   }
 }

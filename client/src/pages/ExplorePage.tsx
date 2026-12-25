@@ -19,6 +19,7 @@ export function ExplorePage() {
   const [smartQuery, setSmartQuery] = useState('');
   const [smartLoading, setSmartLoading] = useState(false);
   const [randomOpen, setRandomOpen] = useState(false);
+  const [showAllTags, setShowAllTags] = useState(false);
   const {
     coords: userCoords,
     address: userAddress,
@@ -89,6 +90,24 @@ export function ExplorePage() {
       next.set('page', '1');
     }
     setSearchParams(next);
+  };
+
+  const hasActiveFilters = Boolean(
+    q ||
+      category ||
+      district ||
+      tag ||
+      maxPrice ||
+      radiusKm ||
+      openNow ||
+      aiSummary ||
+      sort !== 'popular'
+  );
+
+  const handleResetFilters = () => {
+    setSmartQuery('');
+    setShowAllTags(false);
+    setSearchParams(new URLSearchParams());
   };
 
   const { data: filtersMeta } = useQuery({
@@ -457,38 +476,83 @@ export function ExplorePage() {
             Đang mở cửa
           </button>
 
-          {filtersMeta?.tags && filtersMeta.tags.length > 0 && (
-            <>
-              <span className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-stone-500">
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Nhu cầu:
-              </span>
-              <button
-                type="button"
-                onClick={() => updateParam('tag', '')}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  !tag
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
-                }`}
-              >
-                Tất cả
-              </button>
-              {filtersMeta.tags.map((t) => (
+          {filtersMeta?.tags && filtersMeta.tags.length > 0 && (() => {
+            const HOT_TAG_LIMIT = 8;
+            const hotTags = filtersMeta.tags.slice(0, HOT_TAG_LIMIT);
+            const activeExtraTag =
+              tag && !hotTags.some((t) => t.slug === tag)
+                ? filtersMeta.tags.find((t) => t.slug === tag)
+                : undefined;
+            const visibleTags = showAllTags
+              ? filtersMeta.tags
+              : activeExtraTag
+                ? [...hotTags, activeExtraTag]
+                : hotTags;
+            const hiddenCount = Math.max(0, filtersMeta.tags.length - visibleTags.length);
+
+            return (
+              <>
+                <span className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-stone-500">
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Nhu cầu:
+                </span>
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => updateParam('tag', tag === t.slug ? '' : t.slug)}
+                  onClick={() => updateParam('tag', '')}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    tag === t.slug
+                    !tag
                       ? 'bg-amber-600 text-white'
                       : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
                   }`}
                 >
-                  #{t.name}
+                  Tất cả
                 </button>
-              ))}
-            </>
+                {visibleTags.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => updateParam('tag', tag === t.slug ? '' : t.slug)}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                      tag === t.slug
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300'
+                    }`}
+                  >
+                    #{t.name}
+                  </button>
+                ))}
+                {tag && !visibleTags.some((t) => t.slug === tag) && (
+                  <button
+                    type="button"
+                    onClick={() => updateParam('tag', '')}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-amber-700"
+                    title="Bỏ lọc tag này"
+                  >
+                    #{tag}
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {(hiddenCount > 0 || showAllTags) && filtersMeta.tags.length > HOT_TAG_LIMIT && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTags((prev) => !prev)}
+                    className="rounded-full border border-stone-200 px-2.5 py-1 text-xs font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-700 dark:border-stone-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+                  >
+                    {showAllTags ? 'Thu gọn' : `+${hiddenCount} tag`}
+                  </button>
+                )}
+              </>
+            );
+          })()}
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="ml-auto inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-900/50"
+            >
+              <X className="h-3.5 w-3.5" />
+              Xóa bộ lọc
+            </button>
           )}
         </div>
       </div>
@@ -559,7 +623,17 @@ export function ExplorePage() {
         <>
           {data.items.length === 0 ? (
             <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-stone-500 dark:border-stone-800 dark:bg-stone-900">
-              Không tìm thấy địa điểm phù hợp với bộ lọc hiện tại.
+              <p>Không tìm thấy địa điểm phù hợp với bộ lọc hiện tại.</p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700"
+                >
+                  <X className="h-4 w-4" />
+                  Đặt lại bộ lọc
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">

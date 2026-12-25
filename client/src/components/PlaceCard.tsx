@@ -6,6 +6,7 @@ import {
   getPlaceBestOpenStatus,
 } from '../utils/openHours';
 import { NoelSticker } from './NoelSticker';
+import { optimizeCloudinaryUrl } from '../utils/cloudinary';
 
 const TAG_PASTEL_CLASSES = [
   'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300',
@@ -36,9 +37,11 @@ export function PlaceCard({
   isFavorited = false,
   onToggleFavorite,
 }: PlaceCardProps) {
-  const coverImage =
+  const coverImage = optimizeCloudinaryUrl(
     place.images[0] ||
-    'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=900&q=80';
+      'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=900&q=80',
+    700
+  );
   const openStatus = getPlaceBestOpenStatus(place);
   const branchCount = place.branches?.length ?? 0;
   const hoursText = formatOpeningHoursDisplay(

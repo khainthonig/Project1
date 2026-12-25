@@ -17,6 +17,7 @@ import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
 import { RandomPlaceModal } from '../components/RandomPlaceModal';
 import { useUserLocation } from '../hooks/useUserLocation';
+import { useThemeSeason } from '../context/ThemeSeasonContext';
 
 const COLLECTIONS = [
   {
@@ -48,6 +49,7 @@ export function HomePage() {
   const [searching, setSearching] = useState(false);
   const [randomOpen, setRandomOpen] = useState(false);
   const navigate = useNavigate();
+  const { season } = useThemeSeason();
   const {
     coords,
     address,
@@ -104,114 +106,243 @@ export function HomePage() {
     <div className="space-y-14 pb-16">
       {/* Hero */}
       <section className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-50 via-orange-50/70 to-stone-100 p-6 sm:p-12 dark:from-stone-900 dark:via-stone-900 dark:to-amber-950/30">
-          <div className="relative z-10 max-w-2xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-xs font-semibold text-amber-700 shadow-xs dark:bg-stone-800 dark:text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Cẩm nang đi chơi &amp; ăn uống Hà Nội
-            </span>
-            <h1 className="mt-4 text-3xl font-extrabold tracking-tight sm:text-5xl">
-              Hôm nay đi đâu, ăn gì &amp; uống cà phê ở{' '}
-              <span className="text-amber-600 dark:text-amber-400">Hà Nội</span>?
-            </h1>
-            <p className="mt-3 text-sm text-stone-600 sm:text-base dark:text-stone-400">
-              Tìm nhanh quán cà phê chạy deadline, quán ăn ngon lâu đời hay tổ
-              hợp vui chơi cuối tuần theo từng khu vực và ngân sách.
-            </p>
-
-            <form
-              onSubmit={handleSearch}
-              className="mt-6 flex items-center gap-2 rounded-2xl border border-stone-200 bg-white p-2 shadow-sm dark:border-stone-700 dark:bg-stone-900"
+        {(() => {
+          const isTet = season === 'tet';
+          const isNoel = season === 'noel';
+          const hasArtwork = isTet || isNoel;
+          return (
+            <div
+              className={`relative overflow-hidden rounded-3xl p-6 transition-colors sm:p-12 ${
+                isTet
+                  ? 'border border-amber-400/25 bg-[#1a090b] shadow-[0_24px_60px_-24px_rgba(127,29,29,0.55)]'
+                  : isNoel
+                    ? 'border border-sky-300/20 bg-[#091220] shadow-[0_24px_60px_-24px_rgba(15,23,42,0.55)]'
+                    : 'bg-gradient-to-br from-amber-50 via-orange-50/70 to-stone-100 dark:from-stone-900 dark:via-stone-900 dark:to-amber-950/30'
+              }`}
             >
-              <Search className="ml-2 h-5 w-5 shrink-0 text-stone-400" />
-              <input
-                type="text"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder={
-                  smartMode
-                    ? 'VD: "quán bún chả ngon gần Hoàn Kiếm" hoặc "cafe chụp ảnh đẹp"...'
-                    : 'Tìm tên quán, món ăn hoặc khu vực / phường...'
-                }
-                className="w-full bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-stone-400"
-              />
-              <button
-                type="button"
-                onClick={() => setSmartMode((v) => !v)}
-                title="Bật/tắt Tìm kiếm thông minh bằng AI"
-                className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                  smartMode
-                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
-                    : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">AI</span>
-              </button>
-              <button
-                type="submit"
-                disabled={searching}
-                className="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
-              >
-                {searching ? 'Đang lọc...' : 'Tìm kiếm'}
-              </button>
-            </form>
-
-            {smartMode && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
-                <span>Thử hỏi AI:</span>
-                {[
-                  'quán bún chả ngon gần Hoàn Kiếm',
-                  'cafe chụp ảnh đẹp ban ngày',
-                ].map((sample) => (
-                  <button
-                    key={sample}
-                    type="button"
-                    onClick={() => {
-                      setSearchText(sample);
-                      void runSearch(sample);
-                    }}
-                    className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-white dark:bg-stone-800 dark:text-amber-300"
+              {hasArtwork && (
+                <>
+                  <img
+                    src={isTet ? '/themes/hero-tet.jpg' : '/themes/hero-noel.jpg'}
+                    alt=""
+                    aria-hidden="true"
+                    className="animate-ken-burns pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-95"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 ${
+                      isTet
+                        ? 'bg-gradient-to-r from-[#1a090b]/95 via-[#1a090b]/78 to-[#1a090b]/10'
+                        : 'bg-gradient-to-r from-[#091220]/95 via-[#091220]/76 to-[#091220]/10'
+                    }`}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 overflow-hidden"
                   >
-                    "{sample}"
-                  </button>
-                ))}
-              </div>
-            )}
+                    <div className="animate-glint-sweep absolute inset-y-0 left-0 w-1/4 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+                  </div>
+                </>
+              )}
 
-            <div className="mt-5 flex flex-wrap gap-2">
-              <Link
-                to="/explore?category=CAFE"
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-4 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-white dark:bg-stone-800 dark:text-stone-200"
-              >
-                <Coffee className="h-4 w-4 text-amber-600" />
-                Cà phê
-              </Link>
-              <Link
-                to="/explore?category=FOOD"
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-4 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-white dark:bg-stone-800 dark:text-stone-200"
-              >
-                <Utensils className="h-4 w-4 text-amber-600" />
-                Ăn uống
-              </Link>
-              <Link
-                to="/explore?category=ENTERTAINMENT"
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-4 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-white dark:bg-stone-800 dark:text-stone-200"
-              >
-                <Sparkles className="h-4 w-4 text-amber-600" />
-                Vui chơi
-              </Link>
-              <button
-                type="button"
-                onClick={() => setRandomOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-4 py-1.5 text-sm font-semibold text-white shadow-xs transition hover:bg-amber-700"
-              >
-                <Dices className="h-4 w-4" />
-                Hôm nay đi đâu?
-              </button>
+              <div className="relative z-10 max-w-2xl">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold backdrop-blur-md ${
+                    isTet
+                      ? 'border border-amber-300/35 bg-white/10 text-amber-200'
+                      : isNoel
+                        ? 'border border-sky-200/30 bg-white/10 text-sky-100'
+                        : 'bg-white/90 text-amber-700 shadow-xs dark:bg-stone-800 dark:text-amber-300'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {isTet
+                    ? 'Cẩm nang du xuân & ăn uống Hà Nội'
+                    : 'Cẩm nang đi chơi & ăn uống Hà Nội'}
+                </span>
+                <h1
+                  className={`mt-4 text-3xl font-extrabold tracking-tight sm:text-5xl ${
+                    hasArtwork ? 'text-white' : ''
+                  }`}
+                >
+                  Hôm nay đi đâu, ăn gì &amp; uống cà phê ở{' '}
+                  <span
+                    className={
+                      isTet
+                        ? 'festive-shimmer festive-shimmer-tet'
+                        : isNoel
+                          ? 'festive-shimmer festive-shimmer-noel'
+                          : 'text-amber-600 dark:text-amber-400'
+                    }
+                  >
+                    Hà Nội
+                  </span>
+                  ?
+                </h1>
+                <p
+                  className={`mt-3 text-sm sm:text-base ${
+                    hasArtwork
+                      ? 'text-stone-200/90'
+                      : 'text-stone-600 dark:text-stone-400'
+                  }`}
+                >
+                  Tìm nhanh quán cà phê chạy deadline, quán ăn ngon lâu đời hay tổ
+                  hợp vui chơi cuối tuần theo từng khu vực và ngân sách.
+                </p>
+
+                <form
+                  onSubmit={handleSearch}
+                  className={`mt-6 flex items-center gap-2 rounded-2xl border p-2 shadow-sm ${
+                    hasArtwork
+                      ? 'border-white/20 bg-white/95 text-stone-900 shadow-lg backdrop-blur-md dark:bg-stone-950/85 dark:text-stone-100'
+                      : 'border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900'
+                  }`}
+                >
+                  <Search className="ml-2 h-5 w-5 shrink-0 text-stone-400" />
+                  <input
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder={
+                      smartMode
+                        ? 'VD: "quán bún chả ngon gần Hoàn Kiếm" hoặc "cafe chụp ảnh đẹp"...'
+                        : 'Tìm tên quán, món ăn hoặc khu vực / phường...'
+                    }
+                    className="w-full bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-stone-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSmartMode((v) => !v)}
+                    title="Bật/tắt Tìm kiếm thông minh bằng AI"
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                      smartMode
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                        : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">AI</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={searching}
+                    className={`shrink-0 rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-60 ${
+                      isTet
+                        ? 'bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                    }`}
+                  >
+                    {searching ? 'Đang lọc...' : 'Tìm kiếm'}
+                  </button>
+                </form>
+
+                {smartMode && (
+                  <div
+                    className={`mt-2.5 flex flex-wrap items-center gap-1.5 text-xs ${
+                      hasArtwork
+                        ? 'text-stone-300'
+                        : 'text-stone-500 dark:text-stone-400'
+                    }`}
+                  >
+                    <span>Thử hỏi AI:</span>
+                    {[
+                      'quán bún chả ngon gần Hoàn Kiếm',
+                      'cafe chụp ảnh đẹp ban ngày',
+                    ].map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => {
+                          setSearchText(sample);
+                          void runSearch(sample);
+                        }}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          hasArtwork
+                            ? 'border border-white/15 bg-white/10 text-amber-200 backdrop-blur-xs hover:bg-white/20'
+                            : 'bg-white/80 text-amber-800 hover:bg-white dark:bg-stone-800 dark:text-amber-300'
+                        }`}
+                      >
+                        "{sample}"
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <Link
+                    to="/explore?category=CAFE"
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+                      hasArtwork
+                        ? 'border border-white/15 bg-white/10 text-white backdrop-blur-md hover:bg-white/20'
+                        : 'bg-white/85 text-stone-700 hover:bg-white dark:bg-stone-800 dark:text-stone-200'
+                    }`}
+                  >
+                    <Coffee
+                      className={`h-4 w-4 ${
+                        isTet
+                          ? 'text-amber-300'
+                          : isNoel
+                            ? 'text-sky-300'
+                            : 'text-amber-600'
+                      }`}
+                    />
+                    Cà phê
+                  </Link>
+                  <Link
+                    to="/explore?category=FOOD"
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+                      hasArtwork
+                        ? 'border border-white/15 bg-white/10 text-white backdrop-blur-md hover:bg-white/20'
+                        : 'bg-white/85 text-stone-700 hover:bg-white dark:bg-stone-800 dark:text-stone-200'
+                    }`}
+                  >
+                    <Utensils
+                      className={`h-4 w-4 ${
+                        isTet
+                          ? 'text-amber-300'
+                          : isNoel
+                            ? 'text-sky-300'
+                            : 'text-amber-600'
+                      }`}
+                    />
+                    Ăn uống
+                  </Link>
+                  <Link
+                    to="/explore?category=ENTERTAINMENT"
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+                      hasArtwork
+                        ? 'border border-white/15 bg-white/10 text-white backdrop-blur-md hover:bg-white/20'
+                        : 'bg-white/85 text-stone-700 hover:bg-white dark:bg-stone-800 dark:text-stone-200'
+                    }`}
+                  >
+                    <Sparkles
+                      className={`h-4 w-4 ${
+                        isTet
+                          ? 'text-amber-300'
+                          : isNoel
+                            ? 'text-sky-300'
+                            : 'text-amber-600'
+                      }`}
+                    />
+                    Vui chơi
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setRandomOpen(true)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold text-white shadow-xs transition ${
+                      isTet
+                        ? 'bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                    }`}
+                  >
+                    <Dices className="h-4 w-4" />
+                    Hôm nay đi đâu?
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          );
+        })()}
       </section>
 
       <RandomPlaceModal

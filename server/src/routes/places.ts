@@ -12,6 +12,7 @@ import {
   findDuplicateMatches,
   normalizeVietnameseText,
 } from '../utils/duplicateCheck';
+import { normalizeVietnamese } from '../utils/text';
 
 const router = Router();
 
@@ -228,57 +229,13 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
     const andConditions: Prisma.PlaceWhereInput[] = [];
 
-    if (q && q.trim()) {
-      const keyword = q.trim();
-      andConditions.push({
-        OR: [
-          { name: { contains: keyword, mode: 'insensitive' } },
-          { description: { contains: keyword, mode: 'insensitive' } },
-          { address: { contains: keyword, mode: 'insensitive' } },
-          { district: { contains: keyword, mode: 'insensitive' } },
-          {
-            branches: {
-              some: {
-                OR: [
-                  { name: { contains: keyword, mode: 'insensitive' } },
-                  { address: { contains: keyword, mode: 'insensitive' } },
-                  { district: { contains: keyword, mode: 'insensitive' } },
-                ],
-              },
-            },
-          },
-          {
-            tags: {
-              some: {
-                tag: {
-                  OR: [
-                    { name: { contains: keyword, mode: 'insensitive' } },
-                    { slug: { contains: keyword, mode: 'insensitive' } },
-                  ],
-                },
-              },
-            },
-          },
-        ],
-      });
-    }
+    const hasKeyword = Boolean(q && q.trim());
+    const normQ = hasKeyword ? normalizeVietnamese(q!.trim()) : '';
+    const hasDistrict = Boolean(district && district.trim());
+    const normDist = hasDistrict ? normalizeVietnamese(district!.trim()) : '';
 
     if (category && Object.values(Category).includes(category as Category)) {
       where.category = category as Category;
-    }
-
-    if (district && district.trim()) {
-      const dist = district.trim();
-      andConditions.push({
-        OR: [
-          { district: { equals: dist, mode: 'insensitive' } },
-          {
-            branches: {
-              some: { district: { equals: dist, mode: 'insensitive' } },
-            },
-          },
-        ],
-      });
     }
 
     if (andConditions.length > 0) {
@@ -319,6 +276,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const filterOpenNow = openNow === 'true';
 
     if (
+      hasKeyword ||
+      hasDistrict ||
       filterOpenNow ||
       (hasUserCoords && (sort === 'nearest' || !Number.isNaN(maxRadius)))
     ) {
@@ -344,6 +303,36 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       let enriched = allMatching.map((place) =>
         formatPlaceWithBranches(place, hasUserCoords, userLat, userLng)
       );
+
+      if (hasKeyword) {
+        enriched = enriched.filter((p) => {
+          const textPool: Array<string | null | undefined> = [
+            p.name,
+            p.address,
+            p.district,
+          ];
+          if ('description' in p && typeof p.description === 'string') {
+            textPool.push(p.description);
+          }
+          for (const b of p.branches) {
+            textPool.push(b.name, b.address, b.district);
+          }
+          for (const t of p.tags as Array<{ name?: string; slug?: string }>) {
+            textPool.push(t?.name, t?.slug);
+          }
+          return textPool.some(
+            (field) => field && normalizeVietnamese(field).includes(normQ)
+          );
+        });
+      }
+
+      if (hasDistrict) {
+        enriched = enriched.filter(
+          (p) =>
+            normalizeVietnamese(p.district) === normDist ||
+            p.branches.some((b) => normalizeVietnamese(b.district) === normDist)
+        );
+      }
 
       if (filterOpenNow) {
         enriched = enriched.filter((p) =>
@@ -434,8 +423,29 @@ router.get(
   '/meta/filters',
   async (_req: Request, res: Response, next: NextFunction) => {
     try {
-      const [tags, districtRows] = await Promise.all([
-        prisma.tag.findMany({ orderBy: { name: 'asc' } }),
+      const [tagRows, districtRows] = await Promise.all([
+        prisma.tag.findMany({
+          where: {
+            places: {
+              some: {
+                place: { status: PlaceStatus.APPROVED },
+              },
+            },
+          },
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            _count: {
+              select: {
+                places: {
+                  where: { place: { status: PlaceStatus.APPROVED } },
+                },
+              },
+            },
+          },
+          orderBy: { name: 'asc' },
+        }),
         prisma.place.findMany({
           where: { status: PlaceStatus.APPROVED },
           distinct: ['district'],
@@ -443,6 +453,10 @@ router.get(
           orderBy: { district: 'asc' },
         }),
       ]);
+
+      const tags = tagRows
+        .sort((a, b) => b._count.places - a._count.places || a.name.localeCompare(b.name, 'vi'))
+        .map(({ id, name, slug }) => ({ id, name, slug }));
 
       res.json({
         tags,

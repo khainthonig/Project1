@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
+import { ThemeSeasonProvider } from './context/ThemeSeasonContext';
 import { ToastProvider } from './context/ToastContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -67,35 +68,37 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <ToastProvider>
-          <BrowserRouter>
-            <ScrollToTop />
-            <div className="relative flex min-h-screen flex-col bg-stone-50 text-stone-900 transition-colors dark:bg-stone-950 dark:text-stone-100">
-              <FestiveBackground />
-              <Navbar />
-              <main className="relative z-10 flex-1">
-                <Suspense fallback={<PageLoadingFallback />}>
-                  <Routes>
-                    <Route path="/" element={<HomePage />} />
-                    <Route path="/explore" element={<ExplorePage />} />
-                    <Route path="/places/:slug" element={<PlaceDetailPage />} />
-                    <Route
-                      path="/places/:slug/edit"
-                      element={<SubmitPlacePage />}
-                    />
-                    <Route path="/auth" element={<AuthPage />} />
-                    <Route path="/favorites" element={<FavoritesPage />} />
-                    <Route path="/submit" element={<SubmitPlacePage />} />
-                    <Route path="/admin" element={<AdminPage />} />
-                    <Route path="*" element={<NotFoundPage />} />
-                  </Routes>
-                </Suspense>
-              </main>
-              <Footer />
-              <ChatbotWidget />
-            </div>
-          </BrowserRouter>
-        </ToastProvider>
+        <ThemeSeasonProvider>
+          <ToastProvider>
+            <BrowserRouter>
+              <ScrollToTop />
+              <div className="relative flex min-h-screen flex-col bg-stone-50 text-stone-900 transition-colors dark:bg-stone-950 dark:text-stone-100">
+                <FestiveBackground />
+                <Navbar />
+                <main className="relative z-10 flex-1">
+                  <Suspense fallback={<PageLoadingFallback />}>
+                    <Routes>
+                      <Route path="/" element={<HomePage />} />
+                      <Route path="/explore" element={<ExplorePage />} />
+                      <Route path="/places/:slug" element={<PlaceDetailPage />} />
+                      <Route
+                        path="/places/:slug/edit"
+                        element={<SubmitPlacePage />}
+                      />
+                      <Route path="/auth" element={<AuthPage />} />
+                      <Route path="/favorites" element={<FavoritesPage />} />
+                      <Route path="/submit" element={<SubmitPlacePage />} />
+                      <Route path="/admin" element={<AdminPage />} />
+                      <Route path="*" element={<NotFoundPage />} />
+                    </Routes>
+                  </Suspense>
+                </main>
+                <Footer />
+                <ChatbotWidget />
+              </div>
+            </BrowserRouter>
+          </ToastProvider>
+        </ThemeSeasonProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

@@ -143,3 +143,9 @@ model Favorite {
 
   @@id([userId, placeId])
 }
+
+model SiteSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

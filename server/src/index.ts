@@ -8,6 +8,7 @@ import favoritesRoutes from './routes/favorites';
 import uploadRoutes from './routes/upload';
 import adminRoutes from './routes/admin';
 import chatRoutes from './routes/chat';
+import settingsRoutes from './routes/settings';
 import { errorHandler } from './middlewares/errorHandler';
 import { apiLimiter } from './middlewares/rateLimit';
 
@@ -50,6 +51,7 @@ app.use('/api/favorites', favoritesRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/settings', settingsRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ message: 'Endpoint không tồn tại.' });

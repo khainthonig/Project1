@@ -171,6 +171,8 @@ export function AdminPage() {
   const [confirmDeletePlace, setConfirmDeletePlace] = useState<Place | null>(
     null
   );
+  const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   const branchAddressesKey = branches
     .map((b) => b.address.trim())
@@ -385,12 +387,40 @@ export function AdminPage() {
   const approvePlace = useMutation({
     mutationFn: placesApi.approve,
     onSuccess: (approved) => {
+      setSelectedPendingIds((prev) => prev.filter((id) => id !== approved.id));
       queryClient.invalidateQueries({ queryKey: ['admin-pending-places'] });
       queryClient.invalidateQueries({ queryKey: ['places'] });
       toast.success(`Đã duyệt và đăng "${approved.name}"!`);
     },
     onError: (err: Error) => {
       toast.error(`Lỗi duyệt bài: ${err.message}`);
+    },
+  });
+
+  const bulkApproveMutation = useMutation({
+    mutationFn: adminApi.bulkApprovePlaces,
+    onSuccess: (res) => {
+      setSelectedPendingIds([]);
+      queryClient.invalidateQueries({ queryKey: ['admin-pending-places'] });
+      queryClient.invalidateQueries({ queryKey: ['places'] });
+      toast.success(res.message);
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi duyệt hàng loạt: ${err.message}`);
+    },
+  });
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: adminApi.bulkDeletePlaces,
+    onSuccess: (res) => {
+      setSelectedPendingIds([]);
+      setConfirmBulkDelete(false);
+      queryClient.invalidateQueries({ queryKey: ['admin-pending-places'] });
+      queryClient.invalidateQueries({ queryKey: ['places'] });
+      toast.info(res.message);
+    },
+    onError: (err: Error) => {
+      toast.error(`Lỗi xóa hàng loạt: ${err.message}`);
     },
   });
 
@@ -2540,14 +2570,64 @@ export function AdminPage() {
       {activeTab === 'pending' && (
         <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
           <div className="border-b border-stone-200 px-6 py-4 dark:border-stone-800">
-            <h2 className="flex items-center gap-2 font-bold">
-              <Clock className="h-4 w-4 text-amber-600" />
-              Địa điểm khách chưa đăng nhập gửi lên ({pendingPlaces.length})
-            </h2>
-            <p className="mt-0.5 text-xs text-stone-500">
-              Kiểm tra thông tin rồi bấm Duyệt &amp; Đăng để hiển thị công khai,
-              hoặc chỉnh sửa / xóa nếu chưa phù hợp.
-            </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="flex items-center gap-2 font-bold">
+                  <Clock className="h-4 w-4 text-amber-600" />
+                  Địa điểm khách chưa đăng nhập gửi lên ({pendingPlaces.length})
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  Kiểm tra thông tin rồi bấm Duyệt &amp; Đăng để hiển thị công khai,
+                  hoặc chỉnh sửa / xóa nếu chưa phù hợp.
+                </p>
+              </div>
+              {pendingPlaces.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 select-none hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200">
+                    <input
+                      type="checkbox"
+                      checked={
+                        pendingPlaces.length > 0 &&
+                        selectedPendingIds.length === pendingPlaces.length
+                      }
+                      onChange={(e) =>
+                        setSelectedPendingIds(
+                          e.target.checked ? pendingPlaces.map((p) => p.id) : []
+                        )
+                      }
+                      className="h-4 w-4 rounded accent-amber-600"
+                    />
+                    Chọn tất cả
+                  </label>
+                  {selectedPendingIds.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={bulkApproveMutation.isPending}
+                        onClick={() =>
+                          bulkApproveMutation.mutate(selectedPendingIds)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {bulkApproveMutation.isPending
+                          ? 'Đang duyệt...'
+                          : `Duyệt đã chọn (${selectedPendingIds.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bulkDeleteMutation.isPending}
+                        onClick={() => setConfirmBulkDelete(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Xóa đã chọn ({selectedPendingIds.length})
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="divide-y divide-stone-100 dark:divide-stone-800">
@@ -2563,12 +2643,34 @@ export function AdminPage() {
                 Không có bài viết nào đang chờ duyệt.
               </p>
             ) : (
-              pendingPlaces.map((place) => (
+              pendingPlaces.map((place) => {
+                const isSelected = selectedPendingIds.includes(place.id);
+                const spaceThumbs = (place.images ?? []).slice(0, 3);
+                const menuThumbs = (place.menuImages ?? []).slice(0, 3);
+
+                return (
                 <div
                   key={place.id}
-                  className="flex flex-col gap-4 px-6 py-5 md:flex-row md:items-start md:justify-between"
+                  className={`flex flex-col gap-4 px-6 py-5 transition md:flex-row md:items-start md:justify-between ${
+                    isSelected ? 'bg-amber-50/50 dark:bg-amber-950/20' : ''
+                  }`}
                 >
-                  <div className="flex flex-1 gap-4">
+                  <div className="flex flex-1 gap-3.5">
+                    <div className="pt-1">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(e) =>
+                          setSelectedPendingIds((prev) =>
+                            e.target.checked
+                              ? Array.from(new Set([...prev, place.id]))
+                              : prev.filter((id) => id !== place.id)
+                          )
+                        }
+                        aria-label={`Chọn ${place.name}`}
+                        className="h-4 w-4 cursor-pointer rounded accent-amber-600"
+                      />
+                    </div>
                     {place.images[0] ? (
                       <img
                         src={place.images[0]}
@@ -2609,6 +2711,58 @@ export function AdminPage() {
                       <p className="line-clamp-3 text-sm text-stone-700 dark:text-stone-300">
                         {place.description}
                       </p>
+                      {(spaceThumbs.length > 0 || menuThumbs.length > 0) && (
+                        <div className="flex flex-wrap items-center gap-4 pt-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-stone-500">
+                              Không gian ({place.images?.length ?? 0}):
+                            </span>
+                            {spaceThumbs.map((url, idx) => (
+                              <a
+                                key={`sp-${idx}`}
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Mở ảnh không gian"
+                              >
+                                <img
+                                  src={url}
+                                  alt={`${place.name} không gian ${idx + 1}`}
+                                  loading="lazy"
+                                  className="h-12 w-12 rounded-lg border border-stone-200 object-cover transition hover:opacity-80 dark:border-stone-700"
+                                />
+                              </a>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-stone-500">
+                              Menu ({place.menuImages?.length ?? 0}):
+                            </span>
+                            {menuThumbs.length > 0 ? (
+                              menuThumbs.map((url, idx) => (
+                                <a
+                                  key={`mn-${idx}`}
+                                  href={url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Mở ảnh menu"
+                                >
+                                  <img
+                                    src={url}
+                                    alt={`${place.name} menu ${idx + 1}`}
+                                    loading="lazy"
+                                    className="h-12 w-12 rounded-lg border border-stone-200 object-cover transition hover:opacity-80 dark:border-stone-700"
+                                  />
+                                </a>
+                              ))
+                            ) : (
+                              <span className="text-[11px] text-amber-600">
+                                Chưa có
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                       {place.tags && place.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-0.5">
                           {place.tags.map((t) => (
@@ -2663,7 +2817,8 @@ export function AdminPage() {
                     </button>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -2850,6 +3005,51 @@ export function AdminPage() {
                   );
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmBulkDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() =>
+            !bulkDeleteMutation.isPending && setConfirmBulkDelete(false)
+          }
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl dark:border-stone-800 dark:bg-stone-900"
+          >
+            <h3 className="text-lg font-bold text-stone-900 dark:text-stone-100">
+              Xác nhận xóa hàng loạt
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-stone-600 dark:text-stone-400">
+              Bạn có chắc chắn muốn xóa{' '}
+              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                {selectedPendingIds.length} địa điểm
+              </span>{' '}
+              đang chọn? Thao tác này không thể hoàn tác.
+            </p>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={bulkDeleteMutation.isPending}
+                onClick={() => setConfirmBulkDelete(false)}
+                className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={bulkDeleteMutation.isPending}
+                onClick={() => bulkDeleteMutation.mutate(selectedPendingIds)}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                {bulkDeleteMutation.isPending
+                  ? 'Đang xóa...'
+                  : `Xóa ${selectedPendingIds.length} địa điểm`}
+              </button>
             </div>
           </div>
         </div>

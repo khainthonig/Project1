@@ -1,5 +1,5 @@
 import { Router, Response, NextFunction } from 'express';
-import { Category, Role } from '@prisma/client';
+import { Category, PlaceStatus, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
@@ -709,6 +709,49 @@ router.get(
           ...p,
           tags: p.tags.map((pt) => pt.tag),
         })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const bulkPlaceIdsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(100),
+});
+
+// POST /api/admin/places/bulk-approve
+router.post(
+  '/places/bulk-approve',
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { ids } = bulkPlaceIdsSchema.parse(req.body);
+      const result = await prisma.place.updateMany({
+        where: { id: { in: ids } },
+        data: { status: PlaceStatus.APPROVED },
+      });
+      res.json({
+        count: result.count,
+        message: `Đã duyệt ${result.count} địa điểm.`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/admin/places/bulk-delete
+router.post(
+  '/places/bulk-delete',
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { ids } = bulkPlaceIdsSchema.parse(req.body);
+      const result = await prisma.place.deleteMany({
+        where: { id: { in: ids } },
+      });
+      res.json({
+        count: result.count,
+        message: `Đã xóa ${result.count} địa điểm.`,
       });
     } catch (err) {
       next(err);

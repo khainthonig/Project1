@@ -253,6 +253,16 @@ export const adminApi = {
     ),
   listPendingPlaces: () =>
     request<{ items: Place[] }>('/admin/pending-places'),
+  bulkApprovePlaces: (ids: string[]) =>
+    request<{ count: number; message: string }>('/admin/places/bulk-approve', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+  bulkDeletePlaces: (ids: string[]) =>
+    request<{ count: number; message: string }>('/admin/places/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
   parseCaption: (caption: string) =>
     request<{
       parsed: {
@@ -304,6 +314,17 @@ export interface ChatHistoryItem {
   role: 'user' | 'assistant';
   text: string;
 }
+
+export type SeasonTheme = 'noel' | 'tet' | 'none';
+
+export const settingsApi = {
+  getTheme: () => request<{ season: SeasonTheme }>('/settings/theme'),
+  updateTheme: (season: SeasonTheme) =>
+    request<{ season: SeasonTheme; message: string }>('/settings/theme', {
+      method: 'PUT',
+      body: JSON.stringify({ season }),
+    }),
+};
 
 export const chatApi = {
   send: (payload: {
