@@ -238,9 +238,8 @@ function startEngine(canvas: HTMLCanvasElement, season: Season): () => void {
       sc = 0.85;
       idxs = [0, 3];
     } else {
-      xs = [20, w - 20];
-      sc = 0.62;
-      idxs = [0, 3];
+      hangings = [];
+      return;
     }
     hangings = xs.map((x, i) => {
       const b = HANGING_BASE[idxs[i]];
@@ -259,16 +258,16 @@ function startEngine(canvas: HTMLCanvasElement, season: Season): () => void {
     const small = isSmall();
     layoutHangings();
     petals =
-      season === 'tet' ? Array.from({ length: small ? 16 : 30 }, makePetal) : [];
+      season === 'tet' ? Array.from({ length: small ? 10 : 30 }, makePetal) : [];
     flakes =
-      season === 'noel' ? Array.from({ length: small ? 50 : 100 }, makeFlake) : [];
-    twinkles = Array.from({ length: small ? 12 : 26 }, makeTwinkle);
+      season === 'noel' ? Array.from({ length: small ? 26 : 100 }, makeFlake) : [];
+    twinkles = Array.from({ length: small ? 8 : 26 }, makeTwinkle);
   };
 
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     w = window.innerWidth;
     h = window.innerHeight;
+    const dpr = isSmall() ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
     canvas.style.width = `${w}px`;
@@ -691,10 +690,10 @@ function startEngine(canvas: HTMLCanvasElement, season: Season): () => void {
   };
 
   const updateFireworks = (dt: number, dk: boolean) => {
-    if (season === 'tet' && !reduce) {
+    if (season === 'tet' && !reduce && !isSmall()) {
       nextRocket -= dt * 16.667;
       if (nextRocket <= 0 && rockets.length < 3) {
-        nextRocket = isSmall() ? rand(3500, 6000) : rand(2200, 4200);
+        nextRocket = rand(2200, 4200);
         rockets.push({
           x: rand(w * 0.12, w * 0.88),
           y: h + 10,
@@ -773,7 +772,13 @@ function startEngine(canvas: HTMLCanvasElement, season: Season): () => void {
   };
 
   const onPointerDown = (e: PointerEvent) => {
-    if (reduce) return;
+    if (reduce || isSmall()) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest('button, a, input, textarea, select, label, [role="button"]')
+    ) {
+      return;
+    }
     const dk = isDark();
     const pal =
       season === 'tet' ? (dk ? FW_DARK : FW_LIGHT) : dk ? ICE_DARK : ICE_LIGHT;
@@ -830,6 +835,9 @@ function startEngine(canvas: HTMLCanvasElement, season: Season): () => void {
       last = now;
       return;
     }
+    if (isSmall() && now - last < 32) {
+      return;
+    }
     const dtMs = Math.min(now - last, 50);
     last = now;
     time += dtMs;
@@ -866,13 +874,13 @@ function FestiveCanvas({ season }: { season: Season }) {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-20 h-full w-full"
+      className="pointer-events-none fixed inset-0 z-0 h-full w-full"
     />
   );
 }
 
 export function FestiveBackground() {
-  const { season } = useThemeSeason();
+  const { season, reducedEffects } = useThemeSeason();
 
   if (season === 'none') {
     return null;
@@ -915,7 +923,7 @@ export function FestiveBackground() {
           </>
         )}
       </div>
-      <FestiveCanvas season={season} />
+      {!reducedEffects && <FestiveCanvas season={season} />}
     </>
   );
 }

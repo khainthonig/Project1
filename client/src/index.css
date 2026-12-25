@@ -229,7 +229,17 @@
   --glow: 125, 211, 252;
 }
 
-/* Viền navbar có ánh sáng chạy theo chủ đề */
+@keyframes borderPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Viền navbar phát sáng nhẹ theo chủ đề (chỉ animate opacity để chạy bằng GPU) */
 [data-season='tet'] header.sticky::after,
 [data-season='noel'] header.sticky::after {
   content: '';
@@ -238,8 +248,7 @@
   right: 0;
   bottom: -1px;
   height: 2px;
-  background-size: 300% 100%;
-  animation: borderFlow 6s linear infinite;
+  animation: borderPulse 3.5s ease-in-out infinite;
   pointer-events: none;
 }
 
@@ -301,6 +310,22 @@
   [data-season] header.sticky::after {
     animation: none !important;
   }
+}
+
+[data-reduced-effects='true'] .animate-festive-sticker,
+[data-reduced-effects='true'] .animate-snow-fall,
+[data-reduced-effects='true'] .animate-twinkle,
+[data-reduced-effects='true'] .animate-aurora-float,
+[data-reduced-effects='true'] .animate-lantern-sway,
+[data-reduced-effects='true'] .animate-branch-sway,
+[data-reduced-effects='true'] .animate-petal-fall,
+[data-reduced-effects='true'] .animate-firework-pulse,
+[data-reduced-effects='true'] .animate-ken-burns,
+[data-reduced-effects='true'] .animate-glint-sweep,
+[data-reduced-effects='true'] .animate-badge-glow,
+[data-reduced-effects='true'] .festive-shimmer,
+[data-reduced-effects='true'] header.sticky::after {
+  animation: none !important;
 }
 
 @layer base {

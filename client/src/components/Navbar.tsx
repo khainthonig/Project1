@@ -14,6 +14,8 @@ import {
   Sun,
   User as UserIcon,
   X,
+  Zap,
+  ZapOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -58,7 +60,13 @@ const SEASON_OPTIONS: Array<{
 
 export function Navbar() {
   const { user, darkMode, toggleDarkMode, logout } = useAuth();
-  const { season, setSeason, isUpdating: updatingSeason } = useThemeSeason();
+  const {
+    season,
+    setSeason,
+    isUpdating: updatingSeason,
+    reducedEffects,
+    toggleReducedEffects,
+  } = useThemeSeason();
   const toast = useToast();
   const { pathname } = useLocation();
   const [hidden, setHidden] = useState(false);
@@ -257,6 +265,34 @@ export function Navbar() {
               <Moon className="h-4 w-4" />
             )}
           </button>
+          {season !== 'none' && (
+            <button
+              type="button"
+              onClick={toggleReducedEffects}
+              title={
+                reducedEffects
+                  ? 'Đang giảm hiệu ứng (bấm để bật lại)'
+                  : 'Giảm hiệu ứng lễ hội'
+              }
+              aria-label={
+                reducedEffects
+                  ? 'Bật lại hiệu ứng lễ hội'
+                  : 'Giảm hiệu ứng lễ hội'
+              }
+              aria-pressed={reducedEffects}
+              className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                reducedEffects
+                  ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300 dark:hover:bg-stone-800'
+              }`}
+            >
+              {reducedEffects ? (
+                <ZapOff className="h-4 w-4" />
+              ) : (
+                <Zap className="h-4 w-4" />
+              )}
+            </button>
+          )}
 
           {/* Tài khoản desktop */}
           <div className="hidden items-center gap-2 md:flex">

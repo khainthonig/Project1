@@ -1,16 +1,25 @@
-import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, type SeasonTheme } from '../services/api';
 
 export type { SeasonTheme };
 
 const STORAGE_KEY = 'hanoi_vibes_season';
+const REDUCED_EFFECTS_KEY = 'hanoi_vibes_reduced_effects';
 const THEME_QUERY_KEY = ['site-settings', 'theme'] as const;
 
 interface ThemeSeasonContextValue {
   season: SeasonTheme;
   setSeason: (season: SeasonTheme) => Promise<void>;
   isUpdating: boolean;
+  reducedEffects: boolean;
+  toggleReducedEffects: () => void;
 }
 
 const ThemeSeasonContext = createContext<ThemeSeasonContextValue | null>(null);
@@ -28,6 +37,15 @@ function readInitialSeason(): SeasonTheme {
   return 'noel';
 }
 
+function readInitialReducedEffects(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(REDUCED_EFFECTS_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function writeCachedSeason(season: SeasonTheme) {
   try {
     window.localStorage.setItem(STORAGE_KEY, season);
@@ -38,6 +56,9 @@ function writeCachedSeason(season: SeasonTheme) {
 
 export function ThemeSeasonProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const [reducedEffects, setReducedEffects] = useState<boolean>(
+    readInitialReducedEffects
+  );
 
   const { data } = useQuery({
     queryKey: THEME_QUERY_KEY,
@@ -54,6 +75,20 @@ export function ThemeSeasonProvider({ children }: { children: ReactNode }) {
     writeCachedSeason(season);
     document.documentElement.dataset.season = season;
   }, [season]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        REDUCED_EFFECTS_KEY,
+        reducedEffects ? 'true' : 'false'
+      );
+    } catch {
+      // ignore storage errors
+    }
+    document.documentElement.dataset.reducedEffects = reducedEffects
+      ? 'true'
+      : 'false';
+  }, [reducedEffects]);
 
   const mutation = useMutation({
     mutationFn: (next: SeasonTheme) => settingsApi.updateTheme(next),
@@ -80,9 +115,19 @@ export function ThemeSeasonProvider({ children }: { children: ReactNode }) {
     await mutation.mutateAsync(next);
   };
 
+  const toggleReducedEffects = () => {
+    setReducedEffects((prev) => !prev);
+  };
+
   return (
     <ThemeSeasonContext.Provider
-      value={{ season, setSeason, isUpdating: mutation.isPending }}
+      value={{
+        season,
+        setSeason,
+        isUpdating: mutation.isPending,
+        reducedEffects,
+        toggleReducedEffects,
+      }}
     >
       {children}
     </ThemeSeasonContext.Provider>
