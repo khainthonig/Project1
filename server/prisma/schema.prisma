@@ -37,6 +37,7 @@ model User {
   reviews   Review[]
   favorites Favorite[]
   places    Place[]
+  reports   PlaceReport[]
 }
 
 model Place {
@@ -71,6 +72,7 @@ model Place {
   tags      PlaceTag[]
   reviews   Review[]
   favorites Favorite[]
+  reports   PlaceReport[]
 
   @@index([category, district])
   @@index([avgRating])
@@ -148,4 +150,34 @@ model SiteSetting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+enum ReportReason {
+  CLOSED
+  WRONG_HOURS
+  WRONG_ADDRESS
+  WRONG_PRICE
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+}
+
+model PlaceReport {
+  id         String       @id @default(cuid())
+  placeId    String
+  userId     String?
+  reason     ReportReason
+  details    String       @default("")
+  status     ReportStatus @default(OPEN)
+  createdAt  DateTime     @default(now())
+  resolvedAt DateTime?
+
+  place Place @relation(fields: [placeId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([placeId])
+  @@index([status])
 }

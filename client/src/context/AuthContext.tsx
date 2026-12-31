@@ -15,6 +15,7 @@ interface AuthContextValue {
   toggleDarkMode: () => void;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
+  updateUser: (user: User) => void;
   logout: () => void;
 }
 
@@ -72,6 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
+  const updateUser = (nextUser: User) => {
+    setUser(nextUser);
+  };
+
   const toggleDarkMode = () => setDarkMode((prev) => !prev);
 
   return (
@@ -83,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         toggleDarkMode,
         login,
         register,
+        updateUser,
         logout,
       }}
     >

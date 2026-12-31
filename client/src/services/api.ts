@@ -1,9 +1,13 @@
 import type {
+  AdminReportItem,
   AdminReviewItem,
   AdminUserItem,
+  ComboResponse,
   Place,
   PlacesQueryParams,
   PlacesResponse,
+  ReportReason,
+  ReportStatus,
   Review,
   Role,
   Tag,
@@ -65,6 +69,15 @@ export const authApi = {
       body: JSON.stringify(payload),
     }),
   me: () => request<{ user: User }>('/auth/me'),
+  updateMe: (payload: {
+    name?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  }) =>
+    request<{ user: User; message: string }>('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const placesApi = {
@@ -97,6 +110,22 @@ export const placesApi = {
       body: JSON.stringify({ query }),
     }),
   getBySlug: (slug: string) => request<Place>(`/places/${slug}`),
+  myPlaces: () => request<{ items: Place[] }>('/places/my'),
+  combo: (params: { district?: string; maxPrice?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (params.district) search.set('district', params.district);
+    if (params.maxPrice) search.set('maxPrice', params.maxPrice);
+    const qs = search.toString();
+    return request<ComboResponse>(`/places/combo${qs ? `?${qs}` : ''}`);
+  },
+  report: (
+    placeId: string,
+    payload: { reason: ReportReason; details?: string }
+  ) =>
+    request<{ message: string }>(`/places/${placeId}/report`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getSimilar: (slug: string) =>
     request<{ items: Place[] }>(`/places/${slug}/similar`),
   create: (payload: Record<string, unknown>) =>
@@ -253,6 +282,19 @@ export const adminApi = {
     ),
   listPendingPlaces: () =>
     request<{ items: Place[] }>('/admin/pending-places'),
+  getReports: (status: 'OPEN' | 'RESOLVED' | 'ALL' = 'ALL') =>
+    request<{ items: AdminReportItem[]; openCount: number }>(
+      `/admin/reports?status=${status}`
+    ),
+  updateReportStatus: (id: string, status: ReportStatus) =>
+    request<{ report: AdminReportItem }>(`/admin/reports/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteReport: (id: string) =>
+    request<{ message: string }>(`/admin/reports/${id}`, {
+      method: 'DELETE',
+    }),
   bulkApprovePlaces: (ids: string[]) =>
     request<{ count: number; message: string }>('/admin/places/bulk-approve', {
       method: 'POST',

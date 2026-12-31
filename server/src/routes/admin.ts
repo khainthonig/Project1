@@ -1,5 +1,5 @@
 import { Router, Response, NextFunction } from 'express';
-import { Category, PlaceStatus, Role } from '@prisma/client';
+import { Category, PlaceStatus, ReportStatus, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, requireAdmin, requireAuth } from '../middlewares/auth';
@@ -753,6 +753,92 @@ router.post(
         count: result.count,
         message: `Đã xóa ${result.count} địa điểm.`,
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/admin/reports?status=OPEN|RESOLVED|ALL
+router.get(
+  '/reports',
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const statusParam = String(req.query.status || 'ALL').toUpperCase();
+      const where =
+        statusParam === 'OPEN' || statusParam === 'RESOLVED'
+          ? { status: statusParam as ReportStatus }
+          : undefined;
+
+      const items = await prisma.placeReport.findMany({
+        where,
+        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+        include: {
+          place: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              district: true,
+              address: true,
+            },
+          },
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+        },
+      });
+
+      const openCount = await prisma.placeReport.count({
+        where: { status: ReportStatus.OPEN },
+      });
+
+      res.json({ items, openCount });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const updateReportStatusSchema = z.object({
+  status: z.nativeEnum(ReportStatus),
+});
+
+// PATCH /api/admin/reports/:id
+router.patch(
+  '/reports/:id',
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      const { status } = updateReportStatusSchema.parse(req.body);
+
+      const updated = await prisma.placeReport.update({
+        where: { id },
+        data: {
+          status,
+          resolvedAt: status === ReportStatus.RESOLVED ? new Date() : null,
+        },
+      });
+
+      res.json({ report: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// DELETE /api/admin/reports/:id
+router.delete(
+  '/reports/:id',
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      await prisma.placeReport.delete({ where: { id } });
+      res.json({ message: 'Đã xóa báo lỗi.' });
     } catch (err) {
       next(err);
     }

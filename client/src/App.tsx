@@ -24,6 +24,9 @@ const AuthPage = lazy(() =>
 const FavoritesPage = lazy(() =>
   import('./pages/FavoritesPage').then((m) => ({ default: m.FavoritesPage }))
 );
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
 );
@@ -87,6 +90,7 @@ export function App() {
                       />
                       <Route path="/auth" element={<AuthPage />} />
                       <Route path="/favorites" element={<FavoritesPage />} />
+                      <Route path="/profile" element={<ProfilePage />} />
                       <Route path="/submit" element={<SubmitPlacePage />} />
                       <Route path="/admin" element={<AdminPage />} />
                       <Route path="*" element={<NotFoundPage />} />

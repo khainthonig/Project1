@@ -6,6 +6,7 @@ import {
   Coffee,
   Dices,
   MapPin,
+  Route,
   Search,
   Sparkles,
   Utensils,
@@ -16,6 +17,7 @@ import { PlaceCard } from '../components/PlaceCard';
 import { PlaceCardSkeleton } from '../components/PlaceCardSkeleton';
 import { NearbyPlacesSection } from '../components/NearbyPlacesSection';
 import { RandomPlaceModal } from '../components/RandomPlaceModal';
+import { ComboItineraryModal } from '../components/ComboItineraryModal';
 import { useUserLocation } from '../hooks/useUserLocation';
 import { useThemeSeason } from '../context/ThemeSeasonContext';
 
@@ -48,6 +50,7 @@ export function HomePage() {
   const [smartMode, setSmartMode] = useState(true);
   const [searching, setSearching] = useState(false);
   const [randomOpen, setRandomOpen] = useState(false);
+  const [comboOpen, setComboOpen] = useState(false);
   const navigate = useNavigate();
   const { season } = useThemeSeason();
   const {
@@ -338,6 +341,18 @@ export function HomePage() {
                     <Dices className="h-4 w-4" />
                     Hôm nay đi đâu?
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setComboOpen(true)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+                      hasArtwork
+                        ? 'border border-amber-300/40 bg-white/15 text-amber-100 backdrop-blur-md hover:bg-white/25'
+                        : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-200'
+                    }`}
+                  >
+                    <Route className="h-4 w-4" />
+                    Combo lịch trình
+                  </button>
                 </div>
               </div>
             </div>
@@ -348,6 +363,11 @@ export function HomePage() {
       <RandomPlaceModal
         open={randomOpen}
         onClose={() => setRandomOpen(false)}
+      />
+
+      <ComboItineraryModal
+        open={comboOpen}
+        onClose={() => setComboOpen(false)}
       />
 
       {/* Nearby Places */}

@@ -10,6 +10,7 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  Flag,
   Heart,
   LocateFixed,
   MapPin,
@@ -32,6 +33,7 @@ import { CATEGORY_LABELS } from '../types';
 import { formatPriceRange, PlaceCard } from '../components/PlaceCard';
 import { MapView } from '../components/MapView';
 import { ImageLightbox } from '../components/ImageLightbox';
+import { ReportPlaceModal } from '../components/ReportPlaceModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useUserLocation } from '../hooks/useUserLocation';
@@ -62,6 +64,7 @@ export function PlaceDetailPage() {
   const [reviewLightboxUrl, setReviewLightboxUrl] = useState<string | null>(
     null
   );
+  const [reportOpen, setReportOpen] = useState(false);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [menuLightboxIndex, setMenuLightboxIndex] = useState<number | null>(
@@ -632,6 +635,15 @@ export function PlaceDetailPage() {
                     Chỉnh sửa bài
                   </Link>
                 )}
+
+              <button
+                type="button"
+                onClick={() => setReportOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-medium text-stone-600 transition hover:border-rose-300 hover:text-rose-600 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300 dark:hover:border-rose-800 dark:hover:text-rose-400"
+              >
+                <Flag className="h-4 w-4" />
+                Báo lỗi
+              </button>
             </div>
 
             {coords && (
@@ -983,6 +995,13 @@ export function PlaceDetailPage() {
           onClose={() => setReviewLightboxUrl(null)}
         />
       )}
+
+      <ReportPlaceModal
+        open={reportOpen}
+        placeId={place.id}
+        placeName={place.name}
+        onClose={() => setReportOpen(false)}
+      />
     </div>
   );
 }

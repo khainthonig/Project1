@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { Category, PlaceStatus, Prisma, Role } from '@prisma/client';
+import { Category, PlaceStatus, Prisma, ReportReason, Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, optionalAuth, requireAdmin, requireAuth } from '../middlewares/auth';
@@ -1045,6 +1045,230 @@ router.post(
         payload.excludePlaceId
       );
       res.json({ matches });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/places/my - Danh sách quán do người dùng hiện tại đã góp
+router.get(
+  '/my',
+  requireAuth,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const places = await prisma.place.findMany({
+        where: { createdById: req.user!.userId },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
+
+      res.json({
+        items: places.map((p) => ({
+          ...p,
+          tags: p.tags.map((pt) => pt.tag),
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/places/combo?district=&maxPrice= - Gợi ý lịch trình Ăn -> Cà phê -> Vui chơi gần nhau
+router.get(
+  '/combo',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { district, maxPrice } = req.query as Record<string, string | undefined>;
+      const maxBudget = maxPrice ? Number(maxPrice) : NaN;
+      const normDist = district?.trim() ? normalizeVietnamese(district.trim()) : '';
+
+      const allApproved = await prisma.place.findMany({
+        where: { status: PlaceStatus.APPROVED },
+        include: {
+          tags: { include: { tag: true } },
+          branches: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
+
+      let pool = allApproved.map((p) => ({
+        ...p,
+        tags: p.tags.map((pt) => pt.tag),
+      }));
+
+      if (!Number.isNaN(maxBudget) && maxBudget > 0) {
+        const filtered = pool.filter(
+          (p) => p.priceMin == null || p.priceMin <= maxBudget
+        );
+        if (filtered.length >= 2) pool = filtered;
+      }
+
+      if (normDist) {
+        const inDist = pool.filter(
+          (p) =>
+            normalizeVietnamese(p.district) === normDist ||
+            p.branches.some((b) => normalizeVietnamese(b.district) === normDist)
+        );
+        if (inDist.length >= 2) {
+          pool = inDist;
+        } else if (inDist.length === 1) {
+          const anchor = inDist[0];
+          const nearby = pool.filter((p) => {
+            if (p.id === anchor.id) return true;
+            if (
+              anchor.latitude == null ||
+              anchor.longitude == null ||
+              p.latitude == null ||
+              p.longitude == null
+            ) {
+              return false;
+            }
+            return (
+              haversineDistanceKm(
+                anchor.latitude,
+                anchor.longitude,
+                p.latitude,
+                p.longitude
+              ) <= 3
+            );
+          });
+          if (nearby.length >= 2) pool = nearby;
+        }
+      }
+
+      const pickRandom = <T,>(arr: T[]): T | null =>
+        arr.length > 0 ? arr[Math.floor(Math.random() * arr.length)] : null;
+
+      const foodList = pool.filter((p) => p.category === Category.FOOD);
+      const cafeList = pool.filter((p) => p.category === Category.CAFE);
+      const entList = pool.filter((p) => p.category === Category.ENTERTAINMENT);
+
+      const distBetween = (
+        a: { latitude: number | null; longitude: number | null },
+        b: { latitude: number | null; longitude: number | null }
+      ) => {
+        if (
+          a.latitude == null ||
+          a.longitude == null ||
+          b.latitude == null ||
+          b.longitude == null
+        ) {
+          return null;
+        }
+        return haversineDistanceKm(
+          a.latitude,
+          a.longitude,
+          b.latitude,
+          b.longitude
+        );
+      };
+
+      const selected: Array<(typeof pool)[number] & { distanceKm: number | null }> = [];
+      const first = pickRandom(foodList) || pickRandom(cafeList) || pickRandom(pool);
+
+      if (first) {
+        selected.push({ ...first, distanceKm: 0 });
+
+        const pickNear = (candidates: typeof pool) => {
+          const rest = candidates.filter(
+            (c) => !selected.some((s) => s.id === c.id)
+          );
+          if (rest.length === 0) return null;
+          const withDist = rest.map((c) => ({
+            place: c,
+            dist: distBetween(first, c),
+          }));
+          const near = withDist.filter((x) => x.dist !== null && x.dist <= 2.5);
+          if (near.length > 0) {
+            const chosen = pickRandom(near)!;
+            return { ...chosen.place, distanceKm: chosen.dist };
+          }
+          const sameDistrict = withDist.filter(
+            (x) =>
+              normalizeVietnamese(x.place.district) ===
+              normalizeVietnamese(first.district)
+          );
+          if (sameDistrict.length > 0) {
+            const chosen = pickRandom(sameDistrict)!;
+            return { ...chosen.place, distanceKm: chosen.dist };
+          }
+          const chosen = pickRandom(withDist)!;
+          return { ...chosen.place, distanceKm: chosen.dist };
+        };
+
+        if (first.category !== Category.CAFE) {
+          const cafe = pickNear(cafeList);
+          if (cafe) selected.push(cafe);
+        } else {
+          const food = pickNear(foodList);
+          if (food) selected.unshift(food);
+        }
+
+        const ent = pickNear(entList);
+        if (ent && (ent.distanceKm == null || ent.distanceKm <= 3.5)) {
+          selected.push(ent);
+        }
+      }
+
+      const totalMin = selected.reduce((sum, p) => sum + (p.priceMin ?? 0), 0);
+      const totalMax = selected.reduce(
+        (sum, p) => sum + (p.priceMax ?? p.priceMin ?? 0),
+        0
+      );
+
+      res.json({
+        items: selected,
+        totalMin,
+        totalMax,
+        anchorDistrict: first?.district ?? (district || ''),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const reportPlaceSchema = z.object({
+  reason: z.nativeEnum(ReportReason),
+  details: z.string().trim().max(500).optional(),
+});
+
+// POST /api/places/:id/report - Báo lỗi thông tin quán
+router.post(
+  '/:id/report',
+  optionalAuth,
+  placeCreateLimiter,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      const data = reportPlaceSchema.parse(req.body);
+
+      const exists = await prisma.place.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!exists) {
+        res.status(404).json({ message: 'Không tìm thấy địa điểm.' });
+        return;
+      }
+
+      const report = await prisma.placeReport.create({
+        data: {
+          placeId: id,
+          userId: req.user?.userId ?? null,
+          reason: data.reason,
+          details: data.details ?? '',
+        },
+      });
+
+      res.status(201).json({
+        report,
+        message: 'Cảm ơn bạn đã báo lỗi! Admin sẽ kiểm tra và cập nhật sớm.',
+      });
     } catch (err) {
       next(err);
     }

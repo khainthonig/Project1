@@ -299,7 +299,7 @@ export function Navbar() {
             {user ? (
               <>
                 <Link
-                  to="/favorites"
+                  to="/profile"
                   className="flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 py-1 pr-3 pl-1.5 text-sm font-medium transition hover:bg-stone-100 dark:border-stone-800 dark:bg-stone-900 dark:hover:bg-stone-800"
                 >
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-600 text-xs font-bold text-white">
@@ -372,6 +372,16 @@ export function Navbar() {
               >
                 <Heart className="h-4 w-4 text-amber-600" />
                 Đã lưu
+              </NavLink>
+            )}
+            {user && (
+              <NavLink
+                to="/profile"
+                onClick={() => setMobileOpen(false)}
+                className={mobileLinkClass}
+              >
+                <UserIcon className="h-4 w-4 text-amber-600" />
+                Trang cá nhân
               </NavLink>
             )}
             {user?.role === 'ADMIN' && (

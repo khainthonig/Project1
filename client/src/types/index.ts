@@ -142,4 +142,49 @@ export interface AdminReviewItem {
   };
 }
 
+export type ReportReason =
+  | 'CLOSED'
+  | 'WRONG_HOURS'
+  | 'WRONG_ADDRESS'
+  | 'WRONG_PRICE'
+  | 'OTHER';
+export type ReportStatus = 'OPEN' | 'RESOLVED';
+
+export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
+  CLOSED: 'Quán đã đóng cửa',
+  WRONG_HOURS: 'Sai giờ mở cửa',
+  WRONG_ADDRESS: 'Sai địa chỉ / vị trí',
+  WRONG_PRICE: 'Giá đã thay đổi',
+  OTHER: 'Thông tin khác',
+};
+
+export interface AdminReportItem {
+  id: string;
+  placeId: string;
+  reason: ReportReason;
+  details: string;
+  status: ReportStatus;
+  createdAt: string;
+  resolvedAt?: string | null;
+  place: {
+    id: string;
+    name: string;
+    slug: string;
+    district: string;
+    address: string;
+  };
+  user?: {
+    id: string;
+    name: string;
+    email: string;
+  } | null;
+}
+
+export interface ComboResponse {
+  items: Place[];
+  totalMin: number;
+  totalMax: number;
+  anchorDistrict: string;
+}
+
 export { HANOI_WARDS } from '../data/hanoiWards';
