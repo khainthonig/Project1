@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import authRoutes from './routes/auth';
 import placesRoutes from './routes/places';
 import reviewsRoutes from './routes/reviews';
@@ -9,6 +10,7 @@ import uploadRoutes from './routes/upload';
 import adminRoutes from './routes/admin';
 import chatRoutes from './routes/chat';
 import settingsRoutes from './routes/settings';
+import shareRoutes from './routes/share';
 import { errorHandler } from './middlewares/errorHandler';
 import { apiLimiter } from './middlewares/rateLimit';
 
@@ -22,6 +24,11 @@ const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .filter(Boolean);
 
 app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ''))) {
@@ -33,7 +40,8 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+app.use('/share', shareRoutes);
 app.use('/api', apiLimiter);
 
 app.get('/api/health', (_req, res) => {
